@@ -1,10 +1,8 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.svg" />
-    <img src="docs/assets/banner-light.svg" alt="Nexus Kit — Spec-Driven Development for AI Agents" width="560" />
-  </picture>
+  <img src="docs/assets/logo.svg" alt="Nexus Kit Logo" width="180" />
 </p>
+
+<h1 align="center">nexus-kit</h1>
 
 <p align="center">
   <a href="README.md"><b>English</b></a> | <b>Tiếng Việt</b>

@@ -1,6 +1,8 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/TranHuuQuyet/nexus-kit/main/docs/assets/banner-light.svg" alt="Nexus Kit — Spec-Driven Development for AI Agents" width="520" />
+  <img src="https://raw.githubusercontent.com/TranHuuQuyet/nexus-kit/main/docs/assets/logo.svg" alt="Nexus Kit Logo" width="170" />
 </p>
+
+<h1 align="center">create-nexus-kit</h1>
 
 <p align="center">
   <b>English</b> | <a href="https://github.com/TranHuuQuyet/nexus-kit/blob/main/README.vi.md"><b>Tiếng Việt</b></a>
