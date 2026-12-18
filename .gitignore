@@ -4,7 +4,10 @@ Thumbs.db
 
 # Dependencies & Build artifacts
 node_modules/
-dist/
+dist/*
+!dist/agensi/
+dist/agensi/*
+!dist/agensi/nexus-kit/
 build/
 
 # Environment files
