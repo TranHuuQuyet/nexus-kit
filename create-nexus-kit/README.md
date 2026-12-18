@@ -52,6 +52,9 @@ npx create-nexus-kit@latest .
 # Install Git pre-commit hard gate into an existing project
 npx create-nexus-kit@latest init-hooks
 
+# Install Cross-IDE Runtime Agent Hooks (Antigravity, Claude Code, Cursor)
+npx create-nexus-kit@latest init-agent-hooks
+
 # Render visual Terminal Status Board of all task specifications
 npx create-nexus-kit@latest board
 npx create-nexus-kit@latest board --json

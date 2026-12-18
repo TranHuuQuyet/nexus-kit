@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.6.0] - 2026-12-18
+
+### Added
+- **Cross-IDE Deterministic Runtime Agent Hooks (`SPEC-016`)**:
+  - New `nexus-kit hook-gate` (alias `enforce-tool`) offline interceptor (`<50ms`, zero dependencies) enforcing Active Spec Leases on `PreToolUse` and `Stop` lifecycle events across **Google Antigravity** (`.agents/hooks.json`), **Claude Code** (`.claude/settings.json`), and **Cursor IDE** (`.cursor/hooks.json`).
+  - New `nexus-kit init-agent-hooks` subcommand and `--with-agent-hooks` flag (CLI & `install.sh`) with safe non-destructive JSON merging, co-located user hook preservation on `--force`, and `--doctor` validation.
+  - New MCP tool `nexus_check_write_lease` synchronized with `allowTestEdits` and `guardedPaths`.
+- **Unified Linear Glob Matcher & Configurable `guardedPaths` (`lib/path-matcher.js`)**:
+  - ReDoS-safe $O(N \cdot M)$ glob matching (`src/**`, `packages/*/src/**`, `src/...`) configurable via `.specify/config.json` or `**GUARDED PATHS:**` in `.specify/constitution.md`.
+  - Dangling-symlink resolution, workspace containment enforcement, and OS case-insensitive matching on macOS/Windows.
+- **Acyclic Active Spec Lease Engine (`lib/spec-lease.js`)**:
+  - Extracted `parseSpecMetadata`, `computeSpecHash`, and `evaluateSpecLease` into a zero-cycle leaf module (keeping `lib/nexus.js` under 1,000 lines with 100% API compatibility).
+
+### Security
+- **Closed Permanent-License Loophole:** Historical `Completed` and `Superseded` specifications now automatically close write leases across Runtime Hooks, Git `pre-commit`, MCP `nexus_audit_compliance`, and CI `nexus-guard`, blocking no-op touches, status downgrades, two-commit bypasses, and closed-hash cloning.
+- **Policy Self-Tampering & Shell Bypass Hardening:** Blocks runtime edits to `.specify/config.json`, `.specify/constitution.md`, IDE hook files, and `.git/**`; enforces a strict AI spec status transition allowlist; and introduces a quote-aware shell tokenizer blocking command substitutions (`$(...)`, backticks), wrappers (`env`, `bash -c`, `eval`), `git commit --no-verify`/`-n`/`core.hooksPath`, `GIT_CONFIG_*`, and AI `--approve` self-approval.
+- **CI Guard & MCP Hardening:** Switched `guard.js` to `execFileSync` with leading-dash ref validation, NUL-delimited `-z` git output, trusted base `guardedPaths`, and `POLICY_TAMPER` detection; blocked MCP metadata newline/backtick injection and enforced workspace containment.
+
+### Fixed
+- Fixed `undefined` cells in `guard.js` Spec Status Board Markdown summary and eliminated redundant 3x disk scans.
+- Expanded automated test suite to **90 passing tests across 18 suites**.
+
+---
+
 ## [2.5.0] - 2026-11-24
 
 ### Added
