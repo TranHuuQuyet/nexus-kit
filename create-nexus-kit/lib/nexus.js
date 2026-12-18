@@ -1,5 +1,4 @@
 import { execSync } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -19,6 +18,27 @@ export { TEMPLATES } from './templates.js';
 
 import { PRESETS, PRESET_ALIASES, resolvePreset } from './presets.js';
 import { TEMPLATES } from './templates.js';
+import {
+  DEFAULT_GUARDED_PATHS,
+  IS_CASE_INSENSITIVE_OS,
+  normalizeRelPath,
+  loadGuardedPaths,
+  loadNexusConfig,
+  matchesPattern,
+  isGuardedPath,
+  matchesTargetPaths,
+  parseTargetPaths,
+  isTestFilePath
+} from './path-matcher.js';
+import {
+  parseSpecMetadata,
+  computeSpecHash,
+  loadSpecsIndex,
+  evaluateSpecLease
+} from './spec-lease.js';
+import { installAgentHooks } from './agent-hooks.js';
+
+export { parseSpecMetadata, computeSpecHash, loadSpecsIndex, evaluateSpecLease };
 
 /**
  * Strictly parses YAML frontmatter at the start of a Markdown document.
@@ -109,49 +129,6 @@ export function extractSectionContent(markdownBody, headingTitle) {
     return null;
   }
   return collected.join('\n').trim();
-}
-
-/**
- * Parses spec blockquote metadata (Status, Version, Approved-By, Approved-At, Approved-Hash).
- */
-export function parseSpecMetadata(rawMarkdown) {
-  const normalized = rawMarkdown.replace(/\r\n/g, '\n');
-  const lines = normalized.split('\n');
-  const meta = {};
-
-  for (const line of lines) {
-    const match = line.match(/^>\s*\*\*([^:]+):\*\*\s*(.+)$/);
-    if (match) {
-      const key = match[1].trim();
-      let val = match[2].trim();
-      if (val.startsWith('`') && val.endsWith('`') && val.length >= 2 && !val.slice(1, -1).includes('`')) {
-        val = val.slice(1, -1).trim();
-      }
-      meta[key] = val;
-    }
-  }
-
-  return meta;
-}
-
-/**
- * Computes canonical SHA-256 hash of a spec document.
- * Excludes dynamic approval header lines and normalizes [x]/[ ] checkboxes so status
- * transitions and AC verification ticks do not trigger false drift warnings,
- * while any edits to requirements, scope, models, or AC wording invalidate the hash.
- */
-export function computeSpecHash(rawMarkdown) {
-  const lines = rawMarkdown.replace(/\r\n/g, '\n').split('\n');
-  const filteredLines = lines.filter(
-    (line) => !/^>\s*\*\*(?:Status|Approved-By|Approved-At|Approved-Hash):\*\*/i.test(line)
-  );
-  const canonical = filteredLines
-    .join('\n')
-    .replace(/^(\s*[-*]\s*)\[[xX]\]/gm, '$1[ ]')
-    .trim();
-
-  const digest = crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
-  return `sha256:${digest}`;
 }
 
 /**
@@ -423,6 +400,11 @@ export function scaffoldProject(targetDir, options = {}) {
     hookResult = installGitPreCommitHook(targetDir, { force });
   }
 
+  let agentHooksResult = null;
+  if (options.withAgentHooks) {
+    agentHooksResult = installAgentHooks(targetDir, { force });
+  }
+
   return {
     targetDir,
     projectName,
@@ -430,6 +412,7 @@ export function scaffoldProject(targetDir, options = {}) {
     overwritten,
     skipped,
     hook: hookResult,
+    agentHooks: agentHooksResult,
     preset: appliedPreset
   };
 }
@@ -870,6 +853,28 @@ export function validateProject(targetDir) {
     }
   }
 
+  // 6b. Cross-IDE Agent Runtime Hooks Check (validated only when installed)
+  const agentHookFiles = [
+    { rel: '.agents/hooks.json', label: 'Antigravity' },
+    { rel: '.claude/settings.json', label: 'Claude Code' },
+    { rel: '.cursor/hooks.json', label: 'Cursor IDE' }
+  ];
+  for (const ah of agentHookFiles) {
+    const ahPath = path.join(targetDir, ah.rel);
+    if (fs.existsSync(ahPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(ahPath, 'utf8'));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          addResult('FAIL', `agent-hook:${ah.label.toLowerCase()}`, `Agent Runtime Hook (${ah.label} - ${ah.rel}) must contain a JSON object`);
+        } else {
+          addResult('PASS', `agent-hook:${ah.label.toLowerCase()}`, `Agent Runtime Hook (${ah.label} - ${ah.rel}) JSON syntax verified`);
+        }
+      } catch (err) {
+        addResult('FAIL', `agent-hook:${ah.label.toLowerCase()}`, `Agent Runtime Hook (${ah.label} - ${ah.rel}) contains malformed JSON: ${err.message}`);
+      }
+    }
+  }
+
   // 7. Source Repo Template Parity Check (runs when targetDir is the Nexus Kit source repository itself)
   const cliLibPath = path.join(targetDir, 'create-nexus-kit/lib/nexus.js');
   if (fs.existsSync(cliLibPath)) {
@@ -917,3 +922,16 @@ export function validateProject(targetDir) {
 
 export { createMcpServer, runMcpServer, createSpecDraft, MCP_TOOLS, MCP_RESOURCES, MCP_PROMPTS } from './mcp.js';
 export { runGuardAudit } from './guard.js';
+export { evaluateHookEvent, installAgentHooks, detectHarness, detectHookEvent } from './agent-hooks.js';
+export {
+  DEFAULT_GUARDED_PATHS,
+  IS_CASE_INSENSITIVE_OS,
+  normalizeRelPath,
+  loadGuardedPaths,
+  loadNexusConfig,
+  matchesPattern,
+  isGuardedPath,
+  matchesTargetPaths,
+  parseTargetPaths,
+  isTestFilePath
+} from './path-matcher.js';

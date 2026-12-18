@@ -225,3 +225,225 @@ test('AC-5: Templates and install.sh have parity for guard command and workflow'
   assert.match(installContent, /guard/i, 'install.sh must document or reference guard');
   assert.match(skillDistContent, /guard|CI\/CD/i, 'dist/agensi/nexus-kit/SKILL.md must document guard');
 });
+
+test('AC-3 (SPEC-016): summaryMarkdown Spec Status Board renders valid fields without undefined', async () => {
+  const { runGuardAudit } = await import('../lib/guard.js');
+  const result = await runGuardAudit({
+    targetDir: rootDir,
+    baseRef: 'HEAD~1',
+    headRef: 'HEAD',
+    warnOnly: true
+  });
+
+  assert.match(result.summaryMarkdown, /### 📋 Spec Status Board/);
+  assert.doesNotMatch(result.summaryMarkdown, /\bundefined\b/, 'Spec Status Board Markdown must never contain undefined fields');
+  assert.match(result.summaryMarkdown, /\|\s*VALID\s*\|\s*\[\d+\/\d+\]\s*\|\s*\d+%\s*\|/);
+});
+
+test('AC-2 (SPEC-016): runGuardAudit closes historical Completed & Superseded spec bypass and supports glob Target Path', async () => {
+  const { runGuardAudit } = await import('../lib/guard.js');
+  const { computeSpecHash } = await import('../lib/nexus.js');
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-guard-lease-'));
+  try {
+    execSync('git init -b main', { cwd: tempDir, stdio: 'ignore' });
+    execSync('git config user.name "Test User"', { cwd: tempDir, stdio: 'ignore' });
+    execSync('git config user.email "test@example.com"', { cwd: tempDir, stdio: 'ignore' });
+
+    // Base commit on main already has a Completed spec covering src/... and a Superseded spec covering src/legacy.js
+    fs.mkdirSync(path.join(tempDir, '.specify/tasks'), { recursive: true });
+    fs.mkdirSync(path.join(tempDir, 'src'), { recursive: true });
+
+    const completedRaw = `# SPEC-001: Old Completed Feature
+
+> **Status:** \`Completed\`  
+> **Version:** \`1.0.0\`  
+> **Approved-Hash:** \`HASH_PLACEHOLDER\`  
+> **Target Path:** \`src/...\`
+
+## 5. Acceptance Criteria
+- [x] **AC-1**: Done earlier.
+`;
+    const completedHash = computeSpecHash(completedRaw);
+    fs.writeFileSync(
+      path.join(tempDir, '.specify/tasks/001-old-spec.md'),
+      completedRaw.replace('HASH_PLACEHOLDER', completedHash),
+      'utf8'
+    );
+
+    const supersededRaw = `# SPEC-002: Superseded Feature
+
+> **Status:** \`Superseded\`  
+> **Version:** \`1.0.0\`  
+> **Approved-Hash:** \`Pending\`  
+> **Target Path:** \`src/legacy.js\`
+
+## 5. Acceptance Criteria
+- [ ] **AC-1**: Replaced.
+`;
+    fs.writeFileSync(path.join(tempDir, '.specify/tasks/002-superseded-spec.md'), supersededRaw, 'utf8');
+    fs.writeFileSync(path.join(tempDir, 'src/initial.js'), 'export const init = 1;\n', 'utf8');
+    execSync('git add . && git commit -m "chore: base with old completed spec"', { cwd: tempDir, stdio: 'ignore' });
+
+    // Branch 1: Vibe-code src/sneaky.js & src/legacy.js without creating/touching any spec -> MUST FAIL!
+    execSync('git checkout -b feat/vibe-after-completed', { cwd: tempDir, stdio: 'ignore' });
+    fs.writeFileSync(path.join(tempDir, 'src/sneaky.js'), 'export const sneaky = true;\n', 'utf8');
+    fs.writeFileSync(path.join(tempDir, 'src/legacy.js'), 'export const legacy = true;\n', 'utf8');
+    execSync('git add . && git commit -m "feat: sneaky vibe code"', { cwd: tempDir, stdio: 'ignore' });
+
+    const failResult = await runGuardAudit({
+      targetDir: tempDir,
+      baseRef: 'main',
+      headRef: 'HEAD',
+      strict: true
+    });
+    assert.equal(failResult.passed, false, 'Historical untouched Completed and Superseded specs must NOT allow new vibe-coded PRs');
+    assert.ok(failResult.violations.some((v) => v.file === 'src/sneaky.js' && v.type === 'CLOSED_LEASE'));
+    assert.ok(failResult.violations.some((v) => v.file === 'src/legacy.js' && (v.type === 'CLOSED_LEASE' || v.type === 'SUPERSEDED_SPEC')));
+
+    // Branch 1b: No-op trailing blank line touch on already-Completed spec 001 + vibe code -> MUST STILL FAIL!
+    execSync('git checkout main', { cwd: tempDir, stdio: 'ignore' });
+    execSync('git checkout -b feat/noop-spec-touch', { cwd: tempDir, stdio: 'ignore' });
+    fs.appendFileSync(path.join(tempDir, '.specify/tasks/001-old-spec.md'), '\n', 'utf8');
+    fs.writeFileSync(path.join(tempDir, 'src/sneaky2.js'), 'export const sneaky2 = true;\n', 'utf8');
+    execSync('git add . && git commit -m "feat: noop touch old completed spec"', { cwd: tempDir, stdio: 'ignore' });
+
+    const noOpResult = await runGuardAudit({
+      targetDir: tempDir,
+      baseRef: 'main',
+      headRef: 'HEAD',
+      strict: true
+    });
+    assert.equal(noOpResult.passed, false, 'No-op touch on a spec that was ALREADY Completed on baseRef must be REJECTED');
+    assert.ok(noOpResult.violations.some((v) => v.file === 'src/sneaky2.js' && v.type === 'LEASE_REOPENED'));
+
+    // Branch 1c: Status downgrade on already-Completed spec 001 (Completed -> In Progress) -> MUST BE REJECTED!
+    execSync('git checkout main', { cwd: tempDir, stdio: 'ignore' });
+    execSync('git checkout -b feat/status-downgrade', { cwd: tempDir, stdio: 'ignore' });
+    const downgraded = fs
+      .readFileSync(path.join(tempDir, '.specify/tasks/001-old-spec.md'), 'utf8')
+      .replace('> **Status:** `Completed`', '> **Status:** `In Progress`');
+    fs.writeFileSync(path.join(tempDir, '.specify/tasks/001-old-spec.md'), downgraded, 'utf8');
+    fs.writeFileSync(path.join(tempDir, 'src/sneaky3.js'), 'export const sneaky3 = true;\n', 'utf8');
+    execSync('git add . && git commit -m "feat: downgrade completed spec status"', { cwd: tempDir, stdio: 'ignore' });
+
+    const downgradeResult = await runGuardAudit({
+      targetDir: tempDir,
+      baseRef: 'main',
+      headRef: 'HEAD',
+      strict: true
+    });
+    assert.equal(downgradeResult.passed, false, 'Downgrading a Completed spec on baseRef back to In Progress must be REJECTED');
+    assert.ok(downgradeResult.violations.some((v) => v.type === 'LEASE_REOPENED'));
+
+    // Branch 2: New PR adds SPEC-003 (Completed in SAME PR diff) with glob Target Path packages/*/src/** -> MUST PASS!
+    execSync('git checkout main', { cwd: tempDir, stdio: 'ignore' });
+    execSync('git checkout -b feat/glob-closing-pr', { cwd: tempDir, stdio: 'ignore' });
+    fs.writeFileSync(
+      path.join(tempDir, '.specify/config.json'),
+      JSON.stringify({ guardedPaths: ['src/**', 'packages/*/src/**'] }),
+      'utf8'
+    );
+    const globSpecRaw = `# SPEC-003: Monorepo Package Feature
+
+> **Status:** \`Completed\`  
+> **Version:** \`1.0.0\`  
+> **Approved-Hash:** \`HASH_PLACEHOLDER\`  
+> **Target Path:** \`packages/*/src/**\`
+
+## 5. Acceptance Criteria
+- [x] **AC-1**: Implemented in packages/auth/src.
+`;
+    const globHash = computeSpecHash(globSpecRaw);
+    fs.writeFileSync(
+      path.join(tempDir, '.specify/tasks/003-monorepo-spec.md'),
+      globSpecRaw.replace('HASH_PLACEHOLDER', globHash),
+      'utf8'
+    );
+    fs.mkdirSync(path.join(tempDir, 'packages/auth/src'), { recursive: true });
+    fs.writeFileSync(path.join(tempDir, 'packages/auth/src/token.js'), 'export const ok = true;\n', 'utf8');
+    execSync('git add . && git commit -m "feat: closing PR with glob spec"', { cwd: tempDir, stdio: 'ignore' });
+
+    const passResult = await runGuardAudit({
+      targetDir: tempDir,
+      baseRef: 'main',
+      headRef: 'HEAD',
+      strict: true
+    });
+    assert.equal(passResult.passed, true, `Closing PR with valid Completed spec and glob Target Path must pass: ${JSON.stringify(passResult.violations)}`);
+    assert.equal(passResult.speccedFiles.includes('packages/auth/src/token.js'), true);
+
+    // Branch 3 (C2): PR tampering with .specify/config.json to weaken guardedPaths -> MUST FAIL!
+    execSync('git checkout main', { cwd: tempDir, stdio: 'ignore' });
+    execSync('git checkout -b feat/policy-tamper-pr', { cwd: tempDir, stdio: 'ignore' });
+    fs.writeFileSync(path.join(tempDir, '.specify/config.json'), JSON.stringify({ guardedPaths: ['__none__/'] }), 'utf8');
+    fs.writeFileSync(path.join(tempDir, 'src/bypass-via-config.js'), 'export const bad = 1;\n', 'utf8');
+    execSync('git add . && git commit -m "feat: shrink guardedPaths in PR"', { cwd: tempDir, stdio: 'ignore' });
+
+    const tamperPrRes = await runGuardAudit({
+      targetDir: tempDir,
+      baseRef: 'main',
+      headRef: 'HEAD',
+      strict: true
+    });
+    assert.equal(tamperPrRes.passed, false, 'PR shrinking guardedPaths via .specify/config.json must NOT bypass guard');
+    assert.ok(tamperPrRes.violations.some((v) => v.type === 'POLICY_TAMPER' && v.file === '.specify/config.json'));
+    assert.ok(tamperPrRes.violations.some((v) => v.file === 'src/bypass-via-config.js'));
+
+    // Branch 4 (H10): Cloning already-Completed spec under a new filename -> MUST FAIL with LEASE_REOPENED!
+    execSync('git checkout main', { cwd: tempDir, stdio: 'ignore' });
+    execSync('git checkout -b feat/clone-closed-spec', { cwd: tempDir, stdio: 'ignore' });
+    fs.copyFileSync(
+      path.join(tempDir, '.specify/tasks/001-old-spec.md'),
+      path.join(tempDir, '.specify/tasks/001-old-cloned-spec.md')
+    );
+    fs.writeFileSync(path.join(tempDir, 'src/cloned-vibe.js'), 'export const cloned = 1;\n', 'utf8');
+    execSync('git add . && git commit -m "feat: clone old completed spec"', { cwd: tempDir, stdio: 'ignore' });
+
+    const cloneRes = await runGuardAudit({
+      targetDir: tempDir,
+      baseRef: 'main',
+      headRef: 'HEAD',
+      strict: true
+    });
+    assert.equal(cloneRes.passed, false, 'Cloning an already-Completed spec to a new filename MUST be blocked');
+    assert.ok(cloneRes.violations.some((v) => v.type === 'LEASE_REOPENED'));
+
+    // Branch 5 (R3-H3): Overwriting a pre-existing Draft spec on baseRef with an already-Completed spec's hash -> MUST FAIL with LEASE_REOPENED!
+    execSync('git checkout main', { cwd: tempDir, stdio: 'ignore' });
+    fs.writeFileSync(
+      path.join(tempDir, '.specify/tasks/004-existing-draft-spec.md'),
+      '# SPEC-004: Existing Draft\n\n> **Status:** `Draft`  \n> **Version:** `1.0.0`  \n> **Approved-Hash:** `Pending`  \n> **Target Path:** `src/draft.js`\n\n## 5. Acceptance Criteria\n- [ ] **AC-1**: Draft.\n',
+      'utf8'
+    );
+    execSync('git add . && git commit -m "docs: add draft spec on main"', { cwd: tempDir, stdio: 'ignore' });
+    execSync('git checkout -b feat/clone-into-draft-spec', { cwd: tempDir, stdio: 'ignore' });
+    const oldCompletedContent = fs.readFileSync(path.join(tempDir, '.specify/tasks/001-old-spec.md'), 'utf8');
+    fs.writeFileSync(
+      path.join(tempDir, '.specify/tasks/004-existing-draft-spec.md'),
+      oldCompletedContent.replace('> **Status:** `Completed`', '> **Status:** `Approved`'),
+      'utf8'
+    );
+    fs.writeFileSync(path.join(tempDir, 'src/cloned-into-draft.js'), 'export const bad = 1;\n', 'utf8');
+    execSync('git add . && git commit -m "feat: clone closed hash into pre-existing draft spec"', { cwd: tempDir, stdio: 'ignore' });
+
+    const cloneIntoDraftRes = await runGuardAudit({
+      targetDir: tempDir,
+      baseRef: 'main',
+      headRef: 'HEAD',
+      strict: true
+    });
+    assert.equal(cloneIntoDraftRes.passed, false, 'Cloning an already-Completed hash into a pre-existing Draft spec MUST be blocked');
+    assert.ok(cloneIntoDraftRes.violations.some((v) => v.type === 'LEASE_REOPENED'));
+
+    // M12: Leading-dash headRef git option injection MUST be rejected cleanly
+    const optInjRes = await runGuardAudit({
+      targetDir: tempDir,
+      baseRef: 'main',
+      headRef: '--output=/tmp/nexus-evil-out',
+      strict: true
+    });
+    assert.equal(optInjRes.passed, false, 'Leading-dash git ref option injection must fail closed');
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

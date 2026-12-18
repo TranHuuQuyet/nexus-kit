@@ -318,71 +318,198 @@ This repository adheres to **Nexus Kit** (Spec-Driven Development).
 `,
 
   preCommitHook: `#!/bin/sh
-# Nexus Kit Git Hard Gate — Pre-commit Hook
-# Prevents unapproved vibe coding in src/
+# Nexus Kit Git Hard Gate — Pre-commit Hook (Active Spec Lease + Linear Glob + Base-Ref Anti-Reopen)
+# Prevents unapproved vibe coding, policy weakening, and spec re-opening in guarded source directories
 
-# 1. Identify staged files in src/
-STAGED_SRC=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '^src/' || true)
-
-if [ -z "$STAGED_SRC" ]; then
-  # No modifications to src/, allow commit
-  exit 0
-fi
-
-# 2. Check if node is available
 if ! command -v node >/dev/null 2>&1; then
   printf "\\033[1;31m[NEXUS-KIT HARD GATE ERROR]\\033[0m node is required to verify specification integrity.\\n"
   exit 1
 fi
 
-# 3. Run inline Node validator
 node -e '
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { execSync } = require("child_process");
+const { execFileSync } = require("child_process");
 
-let stagedSrcFiles = [];
-try {
-  const output = execSync("git diff --cached --name-only --diff-filter=ACMR", { encoding: "utf8" });
-  stagedSrcFiles = output.split(/\\r?\\n/).map(function(f) { return f.trim().replace(/\\\\/g, "/"); }).filter(function(f) { return f.startsWith("src/"); });
-} catch (e) {
-  // If git diff fails, allow fallback
+const IS_CI_OS = process.platform === "darwin" || process.platform === "win32";
+const DEFAULT_GUARDED = ["src/", "lib/", "create-nexus-kit/lib/", "create-nexus-kit/bin/"];
+
+function tokenizeGlob(pattern) {
+  const tokens = [];
+  let i = 0;
+  while (i < pattern.length) {
+    if (pattern[i] === "*") {
+      if (pattern[i + 1] === "*") {
+        if (pattern[i + 2] === "/") {
+          if (!tokens.length || tokens[tokens.length - 1].type !== "GLOBSTAR_DIR") tokens.push({ type: "GLOBSTAR_DIR" });
+          i += 3;
+        } else {
+          if (!tokens.length || tokens[tokens.length - 1].type !== "GLOBSTAR") tokens.push({ type: "GLOBSTAR" });
+          i += 2;
+        }
+      } else {
+        if (!tokens.length || tokens[tokens.length - 1].type !== "STAR") tokens.push({ type: "STAR" });
+        i += 1;
+      }
+    } else {
+      tokens.push({ type: "CHAR", ch: pattern[i] });
+      i += 1;
+    }
+  }
+  return tokens;
 }
 
-if (stagedSrcFiles.length === 0) {
-  process.exit(0);
+function matchGlobLinear(str, pattern) {
+  const tokens = tokenizeGlob(pattern);
+  const n = str.length;
+  let dp = new Uint8Array(n + 1);
+  dp[0] = 1;
+  for (let t = 0; t < tokens.length; t++) {
+    const tok = tokens[t];
+    const next = new Uint8Array(n + 1);
+    if (tok.type === "CHAR") {
+      for (let j = 0; j < n; j++) { if (dp[j] && str[j] === tok.ch) next[j + 1] = 1; }
+    } else if (tok.type === "STAR") {
+      let active = false;
+      for (let j = 0; j <= n; j++) {
+        if (dp[j]) active = true;
+        if (active) next[j] = 1;
+        if (j < n && str[j] === "/") active = false;
+      }
+    } else if (tok.type === "GLOBSTAR") {
+      let active = false;
+      for (let j = 0; j <= n; j++) { if (dp[j]) active = true; if (active) next[j] = 1; }
+    } else if (tok.type === "GLOBSTAR_DIR") {
+      let active = false;
+      for (let j = 0; j <= n; j++) {
+        if (dp[j]) { next[j] = 1; active = true; }
+        if (active && j < n && str[j] === "/") next[j + 1] = 1;
+      }
+    }
+    dp = next;
+  }
+  return dp[n] === 1;
 }
 
-const tasksDir = path.join(process.cwd(), ".specify", "tasks");
-if (!fs.existsSync(tasksDir)) {
-  console.error("\\x1b[1;31m[NEXUS-KIT HARD GATE VIOLATION]\\x1b[0m");
-  console.error("  Commit blocked: Staged changes in src/ without a .specify/tasks/ directory!");
-  console.error("  Rule: NO VIBE CODING - Always plan and approve a specification first.\\n");
-  process.exit(1);
+function matchesPattern(filePath, pattern) {
+  let normFile = filePath.replace(/\\\\/g, "/").replace(/^(\\.\\/)+/, "").replace(/\\/+/g, "/");
+  let normPattern = pattern.trim().replace(/^[\\x60\\x27"]+|[\\x60\\x27"]+$/g, "").trim().replace(/\\\\/g, "/").replace(/^(\\.\\/)+/, "").replace(/\\/+/g, "/");
+  if (!normFile || !normPattern) return false;
+  if (IS_CI_OS) { normFile = normFile.toLowerCase(); normPattern = normPattern.toLowerCase(); }
+  if (normPattern === "..." || normPattern === "**") return true;
+  if (normPattern === "*") return normFile.indexOf("/") === -1;
+  if (normPattern.endsWith("/...")) {
+    const prefix = normPattern.slice(0, -4);
+    return normFile === prefix || normFile.startsWith(prefix + "/");
+  }
+  if (normPattern.indexOf("*") !== -1) return matchGlobLinear(normFile, normPattern);
+  if (normPattern.endsWith("/")) return normFile.startsWith(normPattern);
+  return normFile === normPattern || normFile.startsWith(normPattern + "/");
 }
 
-const specFiles = fs.readdirSync(tasksDir).filter(function(f) { return f.endsWith("-spec.md") || f.endsWith(".spec.md"); });
-if (specFiles.length === 0) {
-  console.error("\\x1b[1;31m[NEXUS-KIT HARD GATE VIOLATION]\\x1b[0m");
-  console.error("  Commit blocked: Staged changes in src/ with zero specifications in .specify/tasks/!");
-  console.error("  Rule: NO VIBE CODING - Run sdd-planner and approve a spec first.\\n");
-  process.exit(1);
+function isPathCovered(filePath, pattern) {
+  return matchesPattern(filePath, pattern);
+}
+
+function gitShowSafe(refSpec) {
+  try {
+    return execFileSync("git", ["-c", "core.quotepath=false", "show", refSpec], { encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] });
+  } catch (e) {
+    return null;
+  }
+}
+
+function parseGuardedFromRaw(rawCfg, rawConst) {
+  if (rawCfg) {
+    try {
+      const cfg = JSON.parse(rawCfg);
+      if (Array.isArray(cfg.guardedPaths) && cfg.guardedPaths.length > 0) {
+        return cfg.guardedPaths.filter(function(p) { return typeof p === "string" && p.trim(); }).map(function(p) { return p.trim(); });
+      }
+    } catch (e) {}
+  }
+  if (rawConst) {
+    const m = rawConst.match(/\\*?\\*?GUARDED\\s+PATHS\\*?\\*?\\s*:\\s*\\*?\\*?\\s*(.+)$/im);
+    if (m && m[1]) {
+      const parts = m[1].split(",").map(function(p) { return p.trim().replace(/^[\\x60\\x27"]+|[\\x60\\x27"]+$/g, "").trim(); }).filter(Boolean);
+      if (parts.length > 0) return parts;
+    }
+  }
+  return null;
+}
+
+function loadTrustedGuardedPaths(rootDir) {
+  const headCfg = gitShowSafe("HEAD:.specify/config.json");
+  const headConst = gitShowSafe("HEAD:.specify/constitution.md");
+  const headPaths = parseGuardedFromRaw(headCfg, headConst);
+
+  const stagedCfg = gitShowSafe(":.specify/config.json");
+  const stagedConst = gitShowSafe(":.specify/constitution.md");
+  const diskCfgPath = path.join(rootDir, ".specify", "config.json");
+  const diskConstPath = path.join(rootDir, ".specify", "constitution.md");
+  const diskCfg = stagedCfg !== null ? stagedCfg : (fs.existsSync(diskCfgPath) ? fs.readFileSync(diskCfgPath, "utf8") : null);
+  const diskConst = stagedConst !== null ? stagedConst : (fs.existsSync(diskConstPath) ? fs.readFileSync(diskConstPath, "utf8") : null);
+  const diskPaths = parseGuardedFromRaw(diskCfg, diskConst);
+
+  const trustedBase = headPaths || DEFAULT_GUARDED;
+  const merged = trustedBase.concat(diskPaths || []);
+  return {
+    guardedPaths: Array.from(new Set(merged)),
+    explicitHeadPaths: headPaths,
+    effectiveStagedPaths: diskPaths || DEFAULT_GUARDED
+  };
+}
+
+function hasStagedPolicyWeakened(explicitHeadPaths, effectiveStagedPaths) {
+  if (explicitHeadPaths && explicitHeadPaths.length > 0) {
+    return explicitHeadPaths.some(function(hp) {
+      if (effectiveStagedPaths.indexOf(hp) !== -1) return false;
+      const probe = hp.endsWith("/")
+        ? hp + "__nexus_probe__.js"
+        : hp.replace(/\\*\\*/g, "a/b").replace(/\\*/g, "x").replace(/\\?/g, "x");
+      return !effectiveStagedPaths.some(function(sp) { return matchesPattern(probe, sp); });
+    });
+  }
+  try {
+    const lsAllZ = execFileSync("git", ["-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", "-z", "HEAD"], { encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] });
+    const headFiles = lsAllZ.split("\\0").map(function(f) { return f.replace(/\\\\/g, "/"); }).filter(Boolean);
+    for (const hf of headFiles) {
+      const wasGuarded = DEFAULT_GUARDED.some(function(dp) { return matchesPattern(hf, dp); });
+      const stillGuarded = effectiveStagedPaths.some(function(sp) { return matchesPattern(hf, sp); });
+      if (wasGuarded && !stillGuarded) return true;
+    }
+  } catch (e) {}
+  return false;
 }
 
 function parseMeta(content) {
   const meta = {};
+  const counts = { status: 0, "approved-hash": 0 };
+  let inHeader = true;
+  let seenMeta = false;
   for (const line of content.replace(/\\r\\n/g, "\\n").split("\\n")) {
+    const trimmed = line.trim();
     const match = line.match(/^>\\s*\\*\\*([^:]+):\\*\\*\\s*(.+)$/);
     if (match) {
       const key = match[1].trim();
-      let val = match[2].trim();
-      if (val.startsWith("\\x60") && val.endsWith("\\x60") && val.length >= 2 && val.slice(1, -1).indexOf("\\x60") === -1) {
-        val = val.slice(1, -1).trim();
+      const low = key.toLowerCase();
+      if (low === "status" || low === "approved-hash") counts[low]++;
+      if (inHeader) {
+        seenMeta = true;
+        if (!(key in meta)) {
+          let val = match[2].trim();
+          if (val.startsWith("\\x60") && val.endsWith("\\x60") && val.length >= 2 && val.slice(1, -1).indexOf("\\x60") === -1) {
+            val = val.slice(1, -1).trim();
+          }
+          meta[key] = val;
+        }
       }
-      meta[key] = val;
+      continue;
     }
+    if ((seenMeta && trimmed === "---") || /^##\\s+/.test(trimmed)) inHeader = false;
   }
+  if (counts.status > 1 || counts["approved-hash"] > 1) meta.__dupProtected = true;
   return meta;
 }
 
@@ -396,33 +523,181 @@ function computeHash(content) {
   return "sha256:" + digest;
 }
 
-function isPathCovered(filePath, pattern) {
-  const normFile = filePath.replace(/\\\\/g, "/");
-  const normPattern = pattern.replace(/\\\\/g, "/").trim();
-  if (normPattern === "src/..." || normPattern === "src/*" || normPattern === "src/**" || normPattern === "src/" || normPattern === "src") {
-    return normFile.startsWith("src/");
-  }
-  if (normPattern.endsWith("/")) {
-    return normFile.startsWith(normPattern);
-  }
-  return normFile === normPattern || normFile.startsWith(normPattern + "/");
+let allStagedFiles = [];
+try {
+  const rawZ = execFileSync("git", ["-c", "core.quotepath=false", "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"], { encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] });
+  allStagedFiles = rawZ.split("\\0").map(function(f) { return f.replace(/\\\\/g, "/"); }).filter(Boolean);
+} catch (e) {}
+
+if (allStagedFiles.length === 0) {
+  process.exit(0);
 }
 
-let validApprovedSpecs = 0;
+const policyInfo = loadTrustedGuardedPaths(process.cwd());
+const guardedPaths = policyInfo.guardedPaths;
+const stagedSpecFiles = allStagedFiles.filter(function(f) { return f.startsWith(".specify/tasks/"); });
+const stagedSpecSet = new Set(stagedSpecFiles);
+
+// Index HEAD specs & closed Approved-Hashes (prevents unstaged downgrade, 2-commit downgrade & clone/rename bypass)
+const headMetaByPath = {};
+const closedHeadHashes = new Set();
+try {
+  const lsZ = execFileSync("git", ["-c", "core.quotepath=false", "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", ".specify/tasks/"], { encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] });
+  lsZ.split("\\0").filter(Boolean).forEach(function(relSpec) {
+    const rawH = gitShowSafe("HEAD:" + relSpec);
+    if (!rawH) return;
+    const hMeta = parseMeta(rawH);
+    headMetaByPath[relSpec] = hMeta;
+    const hStatus = hMeta["Status"];
+    const hHash = hMeta["Approved-Hash"] || "";
+    if ((hStatus === "Completed" || hStatus === "Superseded") && hHash && hHash !== "Pending") {
+      closedHeadHashes.add(hHash);
+    }
+  });
+} catch (e) {}
+
+// Check staged specs for illegal reopen/downgrade or drift EVEN IF 0 guarded files are staged (closes 2-commit bypass!)
+for (const relSpec of stagedSpecFiles) {
+  const stagedRaw = gitShowSafe(":" + relSpec);
+  if (!stagedRaw) continue;
+  const sMeta = parseMeta(stagedRaw);
+  const sStatus = sMeta["Status"];
+  const sHash = sMeta["Approved-Hash"] || "";
+  const hMeta = headMetaByPath[relSpec] || null;
+  const headWasClosed = hMeta && (hMeta["Status"] === "Completed" || hMeta["Status"] === "Superseded");
+  const sameHashAsHead = hMeta && hMeta["Approved-Hash"] && sHash && hMeta["Approved-Hash"] === sHash;
+  const clonedClosed = Boolean(sHash && sHash !== "Pending" && closedHeadHashes.has(sHash) && !(headWasClosed && sameHashAsHead));
+
+  if (sMeta.__dupProtected) {
+    console.error("\\x1b[1;31m[NEXUS-KIT HARD GATE VIOLATION]\\x1b[0m");
+    console.error("  Commit blocked: Duplicate Status/Approved-Hash headers detected in staged spec " + relSpec);
+    process.exit(1);
+  }
+  if (clonedClosed && (sStatus === "Completed" || sStatus === "Approved" || sStatus === "In Progress")) {
+    console.error("\\x1b[1;31m[NEXUS-KIT HARD GATE VIOLATION]\\x1b[0m");
+    console.error("  Commit blocked: Staged spec " + relSpec + " clones Approved-Hash from an already-closed spec in HEAD!");
+    process.exit(1);
+  }
+  if (headWasClosed && sameHashAsHead && sStatus !== hMeta["Status"]) {
+    console.error("\\x1b[1;31m[NEXUS-KIT HARD GATE VIOLATION]\\x1b[0m");
+    console.error("  Commit blocked: Staged spec " + relSpec + " illegally alters Status from " + hMeta["Status"] + " to " + sStatus + " while retaining old Approved-Hash!");
+    process.exit(1);
+  }
+}
+
+// Check staged policy files (.specify/config.json / .specify/constitution.md) for guardedPaths weakening EVEN IF 0 guarded files are staged!
+const stagedPolicyFiles = allStagedFiles.filter(function(f) {
+  const low = f.toLowerCase();
+  return low === ".specify/config.json" || low === ".specify/constitution.md";
+});
+if (stagedPolicyFiles.length > 0 && hasStagedPolicyWeakened(policyInfo.explicitHeadPaths, policyInfo.effectiveStagedPaths)) {
+  const tasksDirCheck = path.join(process.cwd(), ".specify", "tasks");
+  let policyCovered = false;
+  if (fs.existsSync(tasksDirCheck)) {
+    const sFiles = fs.readdirSync(tasksDirCheck).filter(function(f) { return f.endsWith("-spec.md") || f.endsWith(".spec.md"); });
+    for (const sf of sFiles) {
+      const sRaw = fs.readFileSync(path.join(tasksDirCheck, sf), "utf8");
+      const sm = parseMeta(sRaw);
+      const st = sm["Status"];
+      const sh = sm["Approved-Hash"] || "";
+      if (sm.__dupProtected || !sh || sh !== computeHash(sRaw)) continue;
+      const sRel = ".specify/tasks/" + sf;
+      const hm = headMetaByPath[sRel] || null;
+      const hClosed = hm && (hm["Status"] === "Completed" || hm["Status"] === "Superseded");
+      const sameH = hm && hm["Approved-Hash"] && sh && hm["Approved-Hash"] === sh;
+      if ((hClosed && sameH) || (closedHeadHashes.has(sh) && !(hClosed && sameH))) continue;
+      const isValidLease = st === "Approved" || st === "In Progress" || (st === "Completed" && stagedSpecSet.has(sRel));
+      if (!isValidLease) continue;
+      const tm = sm["Target Path"] || sm["Target-Path"] || "";
+      const pats = tm.split(",").map(function(p) { return p.trim().replace(/^[\\x60]|[\\x60]$/g, ""); }).filter(Boolean);
+      if (stagedPolicyFiles.every(function(pf) { return pats.some(function(p) { return isPathCovered(pf, p); }); })) {
+        policyCovered = true;
+        break;
+      }
+    }
+  }
+  if (!policyCovered) {
+    console.error("\\x1b[1;31m[NEXUS-KIT HARD GATE VIOLATION]\\x1b[0m");
+    console.error("  Commit blocked: Staged policy change weakens guardedPaths without an approved specification covering " + stagedPolicyFiles.join(", "));
+    process.exit(1);
+  }
+}
+
+const stagedGuardedFiles = allStagedFiles.filter(function(f) {
+  const low = f.toLowerCase();
+  if (low.startsWith(".specify/") || low.startsWith(".agents/") || low.startsWith(".claude/") || low.startsWith(".cursor/")) return false;
+  return guardedPaths.some(function(gp) { return matchesPattern(f, gp); });
+});
+
+if (stagedGuardedFiles.length === 0) {
+  process.exit(0);
+}
+
+const tasksDir = path.join(process.cwd(), ".specify", "tasks");
+if (!fs.existsSync(tasksDir)) {
+  console.error("\\x1b[1;31m[NEXUS-KIT HARD GATE VIOLATION]\\x1b[0m");
+  console.error("  Commit blocked: Staged changes in guarded paths without a .specify/tasks/ directory!");
+  console.error("  Rule: NO VIBE CODING - Always plan and approve a specification first.\\n");
+  process.exit(1);
+}
+
+const specFiles = fs.readdirSync(tasksDir).filter(function(f) { return f.endsWith("-spec.md") || f.endsWith(".spec.md"); });
+if (specFiles.length === 0) {
+  console.error("\\x1b[1;31m[NEXUS-KIT HARD GATE VIOLATION]\\x1b[0m");
+  console.error("  Commit blocked: Staged changes in guarded paths with zero specifications in .specify/tasks/!");
+  console.error("  Rule: NO VIBE CODING - Run sdd-planner and approve a spec first.\\n");
+  process.exit(1);
+}
+
+let validActiveSpecs = 0;
 let driftedSpecs = 0;
+let reopenedSpecs = 0;
 const activeTargetPaths = [];
 
 for (const file of specFiles) {
+  const relSpec = ".specify/tasks/" + file;
   const full = path.join(tasksDir, file);
   const raw = fs.readFileSync(full, "utf8");
   const meta = parseMeta(raw);
   const status = meta["Status"];
+  const stampedHash = meta["Approved-Hash"] || "";
 
-  if (status === "Approved" || status === "Completed" || status === "In Progress") {
-    const stampedHash = meta["Approved-Hash"];
+  if (meta.__dupProtected) {
+    driftedSpecs++;
+    console.warn("\\x1b[33m[WARN]\\x1b[0m Spec " + file + " contains duplicate Status/Approved-Hash metadata headers!");
+    continue;
+  }
+
+  if (status === "Superseded") {
+    continue;
+  }
+
+  const isStagedSpec = stagedSpecSet.has(relSpec);
+  const needsHeadCheck = isStagedSpec || status === "Approved" || status === "In Progress";
+  const headMeta = headMetaByPath[relSpec] || null;
+  const headWasClosed = headMeta && (headMeta["Status"] === "Completed" || headMeta["Status"] === "Superseded");
+  const sameHashAsHead = headMeta && headMeta["Approved-Hash"] && stampedHash && headMeta["Approved-Hash"] === stampedHash;
+  const clonedClosed = Boolean(stampedHash && stampedHash !== "Pending" && closedHeadHashes.has(stampedHash) && !(headWasClosed && sameHashAsHead));
+
+  if (clonedClosed && (status === "Completed" || status === "Approved" || status === "In Progress")) {
+    reopenedSpecs++;
+    console.warn("\\x1b[33m[WARN]\\x1b[0m Spec " + file + " clones Approved-Hash from an already-closed spec in HEAD!");
+    continue;
+  }
+
+  if (needsHeadCheck && headWasClosed && sameHashAsHead && (status === "Completed" || status === "Approved" || status === "In Progress")) {
+    reopenedSpecs++;
+    console.warn("\\x1b[33m[WARN]\\x1b[0m Spec " + file + " was already " + headMeta["Status"] + " in HEAD; no-op touch or status downgrade is prohibited!");
+    continue;
+  }
+
+  const isActiveStatus = status === "Approved" || status === "In Progress";
+  const isClosingCompleted = status === "Completed" && isStagedSpec;
+
+  if (isActiveStatus || isClosingCompleted) {
     const liveHash = computeHash(raw);
     if (stampedHash && stampedHash === liveHash) {
-      validApprovedSpecs++;
+      validActiveSpecs++;
       const targetMeta = meta["Target Path"] || meta["Target-Path"] || "";
       if (targetMeta) {
         const parts = targetMeta.split(",").map(function(p) { return p.trim().replace(/^[\\x60]|[\\x60]$/g, ""); }).filter(Boolean);
@@ -444,32 +719,38 @@ if (driftedSpecs > 0) {
   process.exit(1);
 }
 
-if (validApprovedSpecs === 0) {
+if (reopenedSpecs > 0) {
   console.error("\\x1b[1;31m[NEXUS-KIT HARD GATE VIOLATION]\\x1b[0m");
-  console.error("  Commit blocked: Changes staged in src/, but NO Approved or Completed spec found in .specify/tasks/!");
-  console.error("  Hint: Use \\"nexus-kit --approve .specify/tasks/<spec-file>.md\\" after review.\\n");
+  console.error("  Commit blocked: Attempted to reuse/reopen/clone an already-Completed spec from HEAD without a new spec or version re-approval!");
   process.exit(1);
 }
 
-const uncoveredFiles = stagedSrcFiles.filter(function(f) {
+if (validActiveSpecs === 0) {
+  console.error("\\x1b[1;31m[NEXUS-KIT HARD GATE VIOLATION]\\x1b[0m");
+  console.error("  Commit blocked: Staged changes in guarded paths, but NO Active Spec Lease (Approved / In Progress / closing Completed spec) found!");
+  console.error("  Hint: Historical Completed specs have CLOSED write leases. Create/approve a spec via \\"nexus-kit --approve .specify/tasks/<spec-file>.md\\".\\n");
+  process.exit(1);
+}
+
+const uncoveredFiles = stagedGuardedFiles.filter(function(f) {
   return !activeTargetPaths.some(function(t) { return isPathCovered(f, t.pattern); });
 });
 
 if (uncoveredFiles.length > 0) {
   console.error("\\x1b[1;31m[NEXUS-KIT HARD GATE VIOLATION]\\x1b[0m");
-  console.error("  Commit blocked: The following staged file(s) in src/ are NOT covered by any approved specification Target Path:");
+  console.error("  Commit blocked: The following staged file(s) are NOT covered by any approved specification Target Path:");
   uncoveredFiles.forEach(function(f) { console.error("    - " + f); });
-  console.error("  Active Approved Specs Target Paths:");
+  console.error("  Active Spec Lease Target Paths:");
   if (activeTargetPaths.length === 0) {
     console.error("    (No Target Path defined in active specs)");
   } else {
     activeTargetPaths.forEach(function(t) { console.error("    - [" + t.specFile + "] -> " + t.pattern); });
   }
-  console.error("  Rule: NO VIBE CODING - Every code change in src/ must be scoped within an approved spec.\\n");
+  console.error("  Rule: NO VIBE CODING - Every code change in guarded paths must be scoped within an active approved spec.\\n");
   process.exit(1);
 }
 
-console.log("\\x1b[32m✔ [NEXUS-KIT HARD GATE]\\x1b[0m Verified " + stagedSrcFiles.length + " staged file(s) across " + validApprovedSpecs + " approved spec(s). Commit allowed.");
+console.log("\\x1b[32m✔ [NEXUS-KIT HARD GATE]\\x1b[0m Verified " + stagedGuardedFiles.length + " staged file(s) across " + validActiveSpecs + " approved spec(s). Commit allowed.");
 process.exit(0);
 '
 `,
@@ -508,6 +789,15 @@ Prompt your AI agent:
 
 ### Changing Requirements Mid-Flight (Change Management)
 If requirements change after approval: prompt the agent to bump \`Version\` in the spec, log the change in \`## Change Log\`, reset \`Status\` to \`In Review\`, and re-run \`--approve\` before coding.
+
+### Runtime Agent Hooks & Guarded Paths
+Enforce Active Spec Lease in real time before AI tools edit code (Antigravity, Claude Code, Cursor):
+\`\`\`bash
+npx create-nexus-kit@latest init-agent-hooks
+npx create-nexus-kit@latest guard --base origin/main
+\`\`\`
+- Configure custom source roots via \`.specify/config.json\` (\`{"guardedPaths": ["src/**", "app/**"]}\`) or \`GUARDED PATHS:\` in \`.specify/constitution.md\`.
+- Runtime hooks run \`nexus-kit hook-gate\` locally (<50ms offline) to block un-leased writes, policy tampering, and \`--no-verify\` / \`--approve\` bypasses.
 
 ## Repository Layout
 - **\`.specify/\`**: \`constitution.md\`, \`templates/spec-template.md\`, and \`tasks/*.md\`.

@@ -11,6 +11,8 @@ import {
   scaffoldProject,
   validateProject,
   installGitPreCommitHook,
+  installAgentHooks,
+  evaluateHookEvent,
   renderTasksBoard,
   runMcpServer,
   runGuardAudit
@@ -45,6 +47,8 @@ ${c.bold}Usage:${c.reset}
   npx create-nexus-kit@latest guard [target-dir] [options]
   npx create-nexus-kit@latest mcp [target-dir]
   npx create-nexus-kit@latest init-hooks [target-dir]
+  npx create-nexus-kit@latest init-agent-hooks [target-dir] [--harness all|antigravity|claude|cursor]
+  npx create-nexus-kit@latest hook-gate [target-dir] [--harness auto|antigravity|claude|cursor] [--event auto|PreToolUse|Stop]
   npx create-nexus-kit@latest --doctor [target-dir]
   npx create-nexus-kit@latest --approve <spec-file> [--by <reviewer>]
   npx create-nexus-kit@latest --verify-spec <spec-file>
@@ -57,7 +61,12 @@ ${c.bold}Options:${c.reset}
   -f, --force             Overwrite existing files if they already exist
   --preset <name>         Scaffold with tech stack preset (nextjs, fastapi, nestjs, react, node)
   --with-hooks            Initialize Git and install pre-commit hard gate during scaffolding
+  --with-agent-hooks      Install Cross-IDE Runtime Agent Hooks (Antigravity, Claude Code, Cursor)
   init-hooks, --init-hooks Install Git pre-commit hard gate into target directory
+  init-agent-hooks        Install/merge Cross-IDE Runtime Agent Hooks (PreToolUse & Stop)
+  hook-gate, enforce-tool Run deterministic PreToolUse/Stop runtime hook interceptor over stdin
+  --harness <name>        Target agent harness (all, auto, antigravity, claude, cursor)
+  --event <name>          Hook lifecycle event override (auto, PreToolUse, Stop)
   board, status           Render visual Terminal Status Board of task specifications
   guard, ci, check-pr     Enforce SDD Spec Guard on git diff / Pull Requests
   --base <ref>            Base branch/commit to diff against (default: origin/main)
@@ -136,7 +145,82 @@ function runInitHooks(targetDir, force) {
   }
 
   console.log(`  ${c.green}[PASS]${c.reset} ${res.message}: ${c.dim}${res.hookPath}${c.reset}\n`);
-  console.log(`${c.green}${c.bold}✔ Git hard gate is active! Commits touching src/ require an Approved spec.${c.reset}\n`);
+  console.log(`${c.green}${c.bold}✔ Git hard gate is active! Commits touching guarded paths require an Active Approved spec.${c.reset}\n`);
+}
+
+function runInitAgentHooks(targetDir, harness, force) {
+  console.log(BANNER);
+  console.log(`${c.blue}ℹ${c.reset} Installing Cross-IDE Runtime Agent Hooks (${c.cyan}${harness || 'all'}${c.reset}) at ${c.dim}${targetDir}${c.reset}\n`);
+
+  const res = installAgentHooks(targetDir, { harness: harness || 'all', force });
+  for (const rel of res.installed) {
+    console.log(`  ${c.green}[INSTALLED]${c.reset} ${rel}`);
+  }
+  for (const rel of res.skipped) {
+    console.log(`  ${c.dim}[SKIPPED]${c.reset}   ${rel} ${c.dim}(already configured; pass --force to update)${c.reset}`);
+  }
+  for (const err of res.errors) {
+    console.error(`  ${c.red}[FAIL]${c.reset}      ${err}`);
+  }
+
+  if (!res.success) {
+    console.error('');
+    process.exit(1);
+  }
+
+  console.log(`\n${c.green}${c.bold}✔ Runtime Agent Hooks are active! AI edits to guarded paths now require an Active Spec Lease.${c.reset}\n`);
+}
+
+async function runHookGate(targetDir, harness, event) {
+  const emitFailSafeAllow = () => {
+    if (harness === 'antigravity') {
+      process.stdout.write(JSON.stringify({ decision: 'allow' }) + '\n');
+    } else if (harness === 'cursor') {
+      process.stdout.write(JSON.stringify({ permission: 'allow' }) + '\n');
+    }
+  };
+
+  let rawInput = '';
+  try {
+    if (!process.stdin.isTTY) {
+      rawInput = await new Promise((resolve, reject) => {
+        let data = '';
+        process.stdin.setEncoding('utf8');
+        process.stdin.on('data', (chunk) => { data += chunk; });
+        process.stdin.on('end', () => resolve(data));
+        process.stdin.on('error', reject);
+      });
+    }
+  } catch {
+    emitFailSafeAllow();
+    process.exit(0);
+  }
+
+  let payload = {};
+  const trimmed = rawInput.trim();
+  if (trimmed) {
+    try {
+      payload = JSON.parse(trimmed);
+    } catch {
+      process.stderr.write('[nexus-kit hook-gate] Warning: Invalid JSON payload on stdin; allowing safely.\n');
+      emitFailSafeAllow();
+      process.exit(0);
+    }
+  }
+
+  const decision = evaluateHookEvent(payload, {
+    targetDir,
+    harness: harness && harness !== 'auto' ? harness : undefined,
+    event: event && event !== 'auto' ? event : undefined
+  });
+
+  if (decision.stdoutJson) {
+    process.stdout.write(JSON.stringify(decision.stdoutJson) + '\n');
+  }
+  if (decision.stderrMessage) {
+    process.stderr.write(decision.stderrMessage + '\n');
+  }
+  process.exit(decision.exitCode);
 }
 
 function runDoctor(targetDir) {
@@ -294,6 +378,30 @@ async function run() {
     return;
   }
 
+  const agentHooksIndex = args.findIndex((a) => a === 'init-agent-hooks' || a === '--init-agent-hooks');
+  if (agentHooksIndex !== -1) {
+    const nextArg = args[agentHooksIndex + 1];
+    const target = nextArg && !nextArg.startsWith('-') ? path.resolve(process.cwd(), nextArg) : process.cwd();
+    const harnessIdx = args.indexOf('--harness');
+    const harness = harnessIdx !== -1 ? args[harnessIdx + 1] : 'all';
+    const force = args.includes('-f') || args.includes('--force');
+    runInitAgentHooks(target, harness, force);
+    return;
+  }
+
+  const hookGateIndex = args.findIndex((a) => a === 'hook-gate' || a === 'enforce-tool');
+  if (hookGateIndex !== -1) {
+    const nextArg = args[hookGateIndex + 1];
+    // Preserve undefined when omitted so evaluateHookEvent honors payload.cwd / workspacePaths / workspace_roots
+    const target = nextArg && !nextArg.startsWith('-') ? path.resolve(process.cwd(), nextArg) : undefined;
+    const harnessIdx = args.indexOf('--harness');
+    const harness = harnessIdx !== -1 ? args[harnessIdx + 1] : 'auto';
+    const eventIdx = args.indexOf('--event');
+    const event = eventIdx !== -1 ? args[eventIdx + 1] : 'auto';
+    await runHookGate(target, harness, event);
+    return;
+  }
+
   const mcpIndex = args.findIndex((a) => a === 'mcp' || a === 'serve-mcp');
   if (mcpIndex !== -1) {
     const nextArg = args[mcpIndex + 1];
@@ -304,6 +412,7 @@ async function run() {
 
   const force = args.includes('-f') || args.includes('--force');
   const withHooks = args.includes('--with-hooks');
+  const withAgentHooks = args.includes('--with-agent-hooks');
 
   const presetIdx = args.indexOf('--preset');
   let presetName = presetIdx !== -1 ? args[presetIdx + 1] : undefined;
@@ -313,7 +422,7 @@ async function run() {
     process.exit(1);
   }
 
-  const flagWithArg = ['--preset', '--base', '--head', '--token', '--by', '--approve', '--verify-spec'];
+  const flagWithArg = ['--preset', '--base', '--head', '--token', '--by', '--approve', '--verify-spec', '--harness', '--event'];
   const skipValues = new Set();
   for (const flag of flagWithArg) {
     const idx = args.indexOf(flag);
@@ -322,7 +431,19 @@ async function run() {
     }
   }
 
-  const reservedCommands = new Set(['init-hooks', 'board', 'status', 'mcp', 'serve-mcp', 'guard', 'ci', 'check-pr']);
+  const reservedCommands = new Set([
+    'init-hooks',
+    'init-agent-hooks',
+    'hook-gate',
+    'enforce-tool',
+    'board',
+    'status',
+    'mcp',
+    'serve-mcp',
+    'guard',
+    'ci',
+    'check-pr'
+  ]);
   const positionalArgs = args.filter((a) => !a.startsWith('-') && !reservedCommands.has(a) && !skipValues.has(a));
   const rawName = positionalArgs[0] || 'nexus-kit-app';
   const isCurrentDir = rawName === '.';
@@ -330,15 +451,30 @@ async function run() {
   const projectName = isCurrentDir ? path.basename(projectDir) : rawName;
 
   console.log(BANNER);
-  console.log(`${c.blue}ℹ${c.reset} Initializing ${c.bold}${projectName}${c.reset} at ${c.dim}${projectDir}${c.reset}${force ? ` ${c.yellow}(--force)${c.reset}` : ''}${withHooks ? ` ${c.cyan}(--with-hooks)${c.reset}` : ''}${presetName ? ` ${c.green}(--preset ${presetName})${c.reset}` : ''}\n`);
+  console.log(`${c.blue}ℹ${c.reset} Initializing ${c.bold}${projectName}${c.reset} at ${c.dim}${projectDir}${c.reset}${force ? ` ${c.yellow}(--force)${c.reset}` : ''}${withHooks ? ` ${c.cyan}(--with-hooks)${c.reset}` : ''}${withAgentHooks ? ` ${c.magenta}(--with-agent-hooks)${c.reset}` : ''}${presetName ? ` ${c.green}(--preset ${presetName})${c.reset}` : ''}\n`);
 
-  const result = scaffoldProject(projectDir, { force, projectName, withHooks, preset: presetName });
+  const result = scaffoldProject(projectDir, { force, projectName, withHooks, withAgentHooks, preset: presetName });
 
   for (const relPath of result.created) {
     console.log(`  ${c.green}[CREATED]${c.reset}     ${relPath}`);
   }
   if (result.hook && result.hook.success) {
     console.log(`  ${c.green}[CREATED]${c.reset}     .git/hooks/pre-commit (Git Hard Gate active)`);
+  }
+  if (result.agentHooks) {
+    for (const relHook of result.agentHooks.installed || []) {
+      console.log(`  ${c.green}[CREATED]${c.reset}     ${relHook} (Runtime Agent Hook active)`);
+    }
+    for (const relSkipped of result.agentHooks.skipped || []) {
+      console.log(`  ${c.dim}[SKIPPED]${c.reset}     ${relSkipped} ${c.dim}(agent hook already configured)${c.reset}`);
+    }
+    for (const errMsg of result.agentHooks.errors || []) {
+      console.error(`  ${c.red}[FAIL]${c.reset}        ${errMsg}`);
+    }
+    if (result.agentHooks.success === false) {
+      console.error(`\n${c.red}${c.bold}✘ Failed to install one or more Runtime Agent Hooks.${c.reset}\n`);
+      process.exit(1);
+    }
   }
   if (result.preset) {
     console.log(`  ${c.cyan}[PRESET]${c.reset}      Configured ${c.bold}${result.preset.name}${c.reset}`);

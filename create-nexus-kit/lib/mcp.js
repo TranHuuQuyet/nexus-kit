@@ -1,17 +1,28 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import {
   VERSION,
   TEMPLATES,
   validateProject,
   getTasksSummary,
-  renderTasksBoard,
+  renderTasksBoard
+} from './nexus.js';
+import {
   computeSpecHash,
   parseSpecMetadata,
-  approveSpec
-} from './nexus.js';
+  evaluateSpecLease
+} from './spec-lease.js';
+import {
+  normalizeRelPath,
+  loadNexusConfig,
+  isGuardedPath,
+  matchesTargetPaths,
+  parseTargetPaths,
+  isTestFilePath
+} from './path-matcher.js';
+import { isProtectedPolicyFile } from './agent-hooks.js';
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
 export const MCP_SERVER_NAME = 'nexus-kit';
@@ -69,11 +80,22 @@ export function createSpecDraft({ id, title, author, targetPath, targetDir = pro
   const authorName = author || 'sdd-planner';
   const resolvedTarget = targetPath || 'src/...';
 
+  // C1 Security Hardening: block metadata injection via newlines or backticks
+  for (const [fieldName, fieldVal] of [
+    ['title', String(title)],
+    ['author', String(authorName)],
+    ['targetPath', String(resolvedTarget)]
+  ]) {
+    if (/[\r\n`]/.test(fieldVal)) {
+      throw new Error(`Invalid spec ${fieldName}: newline and backtick characters are prohibited.`);
+    }
+  }
+
   const content = TEMPLATES.specTemplate
-    .replace('# [SPEC-ID]: [Feature Title]', `# SPEC-${cleanId}: ${title}`)
-    .replace('> **Author:** [AI Agent / Engineer]', `> **Author:** \`${authorName}\``)
-    .replace('> **Date:** [YYYY-MM-DD]', `> **Date:** ${today}`)
-    .replace('> **Target Path:** `src/...`', `> **Target Path:** \`${resolvedTarget}\``);
+    .replace('# [SPEC-ID]: [Feature Title]', () => `# SPEC-${cleanId}: ${title}`)
+    .replace('> **Author:** [AI Agent / Engineer]', () => `> **Author:** \`${authorName}\``)
+    .replace('> **Date:** [YYYY-MM-DD]', () => `> **Date:** ${today}`)
+    .replace('> **Target Path:** `src/...`', () => `> **Target Path:** \`${resolvedTarget}\``);
 
   fs.writeFileSync(filePath, content, 'utf8');
 
@@ -203,6 +225,24 @@ export const MCP_TOOLS = [
       },
       required: ['specPath']
     }
+  },
+  {
+    name: 'nexus_check_write_lease',
+    description: 'Check whether a target file path has an active SDD Write Lease (covered by an Approved or In Progress spec with a valid SHA-256 hash) before modifying guarded source code.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filePath: {
+          type: 'string',
+          description: 'Relative or absolute path of the file intended to be created or modified.'
+        },
+        targetDir: {
+          type: 'string',
+          description: 'Target project root directory (defaults to current working directory).'
+        }
+      },
+      required: ['filePath']
+    }
   }
 ];
 
@@ -273,7 +313,30 @@ export const MCP_PROMPTS = [
  * Handles MCP tool calls.
  */
 export async function handleToolCall(name, args = {}, context = {}) {
-  const targetDir = args.targetDir ? path.resolve(args.targetDir) : context.targetDir || process.cwd();
+  const workspaceRoot = context.targetDir ? path.resolve(context.targetDir) : null;
+  let targetDir = workspaceRoot || process.cwd();
+
+  if (args.targetDir) {
+    const requestedDir = path.resolve(args.targetDir);
+    if (workspaceRoot) {
+      const contained = normalizeRelPath(requestedDir, workspaceRoot);
+      if (contained === null) {
+        return {
+          content: [{ type: 'text', text: `[FAIL] Access denied: targetDir "${args.targetDir}" escapes configured workspace root.` }],
+          isError: true
+        };
+      }
+    }
+    targetDir = requestedDir;
+  }
+
+  const resolveContainedFile = (rawFilePath) => {
+    const rel = normalizeRelPath(rawFilePath, targetDir);
+    if (rel === null) {
+      return null;
+    }
+    return path.join(targetDir, rel);
+  };
 
   switch (name) {
     case 'nexus_check_constitution': {
@@ -310,7 +373,13 @@ export async function handleToolCall(name, args = {}, context = {}) {
 
     case 'nexus_verify_spec': {
       if (args.specPath) {
-        const fullPath = path.isAbsolute(args.specPath) ? args.specPath : path.resolve(targetDir, args.specPath);
+        const fullPath = resolveContainedFile(args.specPath);
+        if (!fullPath) {
+          return {
+            content: [{ type: 'text', text: `[FAIL] Access denied: specPath "${args.specPath}" escapes workspace root.` }],
+            isError: true
+          };
+        }
         if (!fs.existsSync(fullPath)) {
           return {
             content: [{ type: 'text', text: `[FAIL] Specification file not found: ${args.specPath}` }],
@@ -323,6 +392,23 @@ export async function handleToolCall(name, args = {}, context = {}) {
         const status = meta.Status || 'Draft';
         const approvedHash = meta['Approved-Hash'];
 
+        if (meta.__duplicateProtectedKeys) {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'DRIFTED',
+                  specStatus: status,
+                  valid: false,
+                  message: 'DUPLICATE PROTECTED METADATA DETECTED: Multiple Status or Approved-Hash headers found in specification.'
+                }, null, 2)
+              }
+            ],
+            isError: true
+          };
+        }
+
         if (status === 'Draft' || status === 'In Review') {
           return {
             content: [
@@ -332,8 +418,7 @@ export async function handleToolCall(name, args = {}, context = {}) {
                   status: 'UNAPPROVED',
                   specStatus: status,
                   valid: false,
-                  message: `Specification is currently in "${status}" state. Must be approved before coding.`,
-                  computedHash: currentHash
+                  message: `Specification is currently in "${status}" state. Must be approved before coding.`
                 }, null, 2)
               }
             ],
@@ -422,7 +507,13 @@ export async function handleToolCall(name, args = {}, context = {}) {
         };
       }
 
-      const fullPath = path.isAbsolute(args.specPath) ? args.specPath : path.resolve(targetDir, args.specPath);
+      const fullPath = resolveContainedFile(args.specPath);
+      if (!fullPath) {
+        return {
+          content: [{ type: 'text', text: `[FAIL] Access denied: specPath "${args.specPath}" escapes workspace root.` }],
+          isError: true
+        };
+      }
       if (!fs.existsSync(fullPath)) {
         return {
           content: [{ type: 'text', text: `[FAIL] Specification file not found: ${args.specPath}` }],
@@ -435,40 +526,105 @@ export async function handleToolCall(name, args = {}, context = {}) {
       const liveHash = computeSpecHash(rawContent);
       const approvedHash = meta['Approved-Hash'] || 'Pending';
       const specStatus = meta.Status || 'Draft';
-      const isHashValid = approvedHash !== 'Pending' && approvedHash.toLowerCase() === liveHash.toLowerCase();
+      const isHashValid =
+        !meta.__duplicateProtectedKeys &&
+        approvedHash !== 'Pending' &&
+        approvedHash.toLowerCase() === liveHash.toLowerCase();
 
       // Extract spec ID from filename or title
       const baseName = path.basename(fullPath);
       const idMatch = baseName.match(/^(\d{3})/);
       const specId = idMatch ? idMatch[1] : 'unknown';
 
-      // Target paths from metadata
+      // Target paths from metadata (unified parser supporting globs & src/...)
       const targetPathRaw = meta['Target Path'] || meta['Target-Path'] || 'src/';
-      const targetPaths = targetPathRaw
-        .split(',')
-        .map((p) => p.trim().replace(/[`']/g, ''))
-        .filter(Boolean);
+      const targetPaths = parseTargetPaths(targetPathRaw);
 
-      // Scope check via git status
+      // Scope check via git status -z using unified glob matcher & NUL-delimited rename-safe parser
       const leaksDetected = [];
       const changedFiles = [];
       try {
-        const gitStatus = execSync('git status --porcelain', { cwd: targetDir, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] });
-        const lines = gitStatus.split('\n').filter(Boolean);
-        for (const line of lines) {
-          const filePath = line.substring(3).trim();
+        const gitStatusZ = execFileSync('git', ['-c', 'core.quotepath=false', 'status', '--porcelain', '-z'], {
+          cwd: targetDir,
+          encoding: 'utf8',
+          stdio: ['pipe', 'pipe', 'ignore']
+        });
+        const entries = gitStatusZ.split('\0');
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i];
+          if (!entry || entry.length < 4) continue;
+          const statusCode = entry.slice(0, 2);
+          const rawFile = entry.slice(3);
+          if (statusCode.includes('R') || statusCode.includes('C')) {
+            i++; // Skip secondary source-path record in -z format
+          }
+          const filePath = normalizeRelPath(rawFile, targetDir) || rawFile.replace(/\\/g, '/');
           changedFiles.push(filePath);
-          const isAllowed = targetPaths.some((tp) => filePath.startsWith(tp)) ||
-                            filePath.startsWith('.specify/') ||
-                            filePath.startsWith('tests/') ||
-                            filePath.startsWith('test/') ||
-                            filePath === 'package.json';
+          const isAllowed = matchesTargetPaths(filePath, targetPaths) ||
+                            (filePath.startsWith('.specify/tasks/') && !isProtectedPolicyFile(filePath)) ||
+                            isTestFilePath(filePath);
           if (!isAllowed) {
             leaksDetected.push(filePath);
           }
         }
       } catch {
         // Non-git directory or git command unavailable
+      }
+
+      // Collect HEAD base spec statuses & closed hashes for anti-reopen / anti-clone enforcement
+      const baseSpecStatuses = {};
+      const closedBaseHashes = new Set();
+      try {
+        const lsOut = execFileSync('git', ['-c', 'core.quotepath=false', 'ls-tree', '-r', '--name-only', '-z', 'HEAD', '--', '.specify/tasks/'], {
+          cwd: targetDir,
+          encoding: 'utf8',
+          stdio: ['pipe', 'pipe', 'ignore']
+        });
+        for (const relSpec of lsOut.split('\0').filter(Boolean)) {
+          try {
+            const rawHead = execFileSync('git', ['show', `HEAD:${relSpec}`], {
+              cwd: targetDir,
+              encoding: 'utf8',
+              stdio: ['pipe', 'pipe', 'ignore']
+            });
+            const hMeta = parseSpecMetadata(rawHead);
+            const hStatus = hMeta['Status'] || 'Draft';
+            const hHash = hMeta['Approved-Hash'] || '';
+            baseSpecStatuses[relSpec] = { status: hStatus, approvedHash: hHash };
+            if ((hStatus === 'Completed' || hStatus === 'Superseded') && hHash && hHash !== 'Pending') {
+              closedBaseHashes.add(hHash);
+            }
+          } catch {
+            // ignore unreadable HEAD entry
+          }
+        }
+      } catch {
+        // Non-git or empty HEAD
+      }
+
+      // Active Spec Lease enforcement for audited spec & modified guarded files
+      const config = loadNexusConfig(targetDir);
+      const touchedSpecFiles = changedFiles.filter((f) => f.startsWith('.specify/tasks/'));
+      const guardedChanged = changedFiles.filter(
+        (f) => !f.startsWith('.specify/') && !(config.allowTestEdits && isTestFilePath(f)) && isGuardedPath(f, config.guardedPaths)
+      );
+      const leaseCheck = evaluateSpecLease(targetDir, guardedChanged, {
+        mode: 'pr',
+        touchedSpecFiles,
+        baseSpecStatuses,
+        closedBaseHashes,
+        guardedPaths: config.guardedPaths
+      });
+      const isStatusCompliant = specStatus === 'Approved' || specStatus === 'In Progress' || specStatus === 'Completed';
+      const leaseAllowed = isStatusCompliant && leaseCheck.allowed;
+      const leaseViolations = [...leaseCheck.violations];
+      if (!isStatusCompliant) {
+        leaseViolations.push({
+          type: specStatus === 'Superseded' ? 'SUPERSEDED_SPEC' : 'UNAPPROVED_SPEC',
+          file: args.specPath,
+          specId,
+          message: `Specification ${baseName} has status '${specStatus}' and does not hold an active SDD compliance lease.`
+        });
       }
 
       // Anti-fake test heuristic scan
@@ -528,8 +684,8 @@ export async function handleToolCall(name, args = {}, context = {}) {
             systemPrompt: 'You are an adversarial AI auditor verifying that code strictly implements the approved specification without scope creep.'
           }, 20000);
 
-          const sampledText = sampleRes?.content?.text || (Array.isArray(sampleRes?.content) ? sampleRes.content[0]?.text : null) || 'Sampling completed';
-          const verdict = /REJECT/i.test(sampledText) ? 'REJECT' : 'APPROVE';
+          const sampledText = sampleRes?.content?.text || (Array.isArray(sampleRes?.content) ? sampleRes.content[0]?.text : null) || '';
+          const verdict = /\bVERDICT\s*:\s*APPROVE\b/i.test(sampledText) && !/\bREJECT\b/i.test(sampledText) ? 'APPROVE' : 'REJECT';
           samplingAudit = {
             performed: true,
             verdict,
@@ -546,7 +702,7 @@ export async function handleToolCall(name, args = {}, context = {}) {
       const isScopeValid = leaksDetected.length === 0;
       const isTestValid = emptyTestsDetected.length === 0 && trivialAssertionsDetected.length === 0;
       let overallStatus = 'PASSED';
-      if (!isHashValid || !isScopeValid || !isTestValid || (samplingAudit.performed && samplingAudit.verdict === 'REJECT')) {
+      if (!isHashValid || !isScopeValid || !isTestValid || !leaseAllowed || (samplingAudit.performed && samplingAudit.verdict === 'REJECT')) {
         overallStatus = 'FAILED';
       }
 
@@ -559,6 +715,10 @@ export async function handleToolCall(name, args = {}, context = {}) {
           approvedHash,
           liveHash,
           valid: isHashValid
+        },
+        lease: {
+          allowed: leaseAllowed,
+          violations: leaseViolations
         },
         scope: {
           targetPaths,
@@ -577,6 +737,69 @@ export async function handleToolCall(name, args = {}, context = {}) {
 
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }]
+      };
+    }
+
+    case 'nexus_check_write_lease': {
+      if (!args.filePath || typeof args.filePath !== 'string') {
+        return {
+          content: [{ type: 'text', text: '[FAIL] "filePath" argument is required.' }],
+          isError: true
+        };
+      }
+
+      const relPath = normalizeRelPath(args.filePath, targetDir);
+      if (!relPath) {
+        return {
+          content: [{ type: 'text', text: `[FAIL] Invalid or out-of-workspace filePath: ${args.filePath}` }],
+          isError: true
+        };
+      }
+
+      if (isProtectedPolicyFile(relPath)) {
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              filePath: relPath,
+              allowed: false,
+              mode: 'runtime',
+              violations: [{
+                type: 'POLICY_TAMPER',
+                file: relPath,
+                message: `Protected policy file "${relPath}" cannot be modified by AI agents at runtime.`
+              }]
+            }, null, 2)
+          }]
+        };
+      }
+
+      const config = loadNexusConfig(targetDir);
+      if (config.allowTestEdits && isTestFilePath(relPath)) {
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              filePath: relPath,
+              allowed: true,
+              mode: 'runtime',
+              exemptReason: 'TDD test file permitted by allowTestEdits: true',
+              guardedPaths: config.guardedPaths,
+              checkedFiles: [],
+              authorizedFiles: [relPath],
+              violations: []
+            }, null, 2)
+          }]
+        };
+      }
+
+      const lease = evaluateSpecLease(targetDir, [relPath], {
+        mode: 'runtime',
+        guardedPaths: config.guardedPaths
+      });
+
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ filePath: relPath, ...lease }, null, 2) }]
       };
     }
 
