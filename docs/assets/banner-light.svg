@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 180" fill="none" role="img" aria-label="Nexus Kit — Spec-Driven Development for AI Agents">
+  <defs>
+    <linearGradient id="nex-ribbon-l" x1="40" y1="138" x2="254" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D9488"/>
+      <stop offset="50%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+    <linearGradient id="nex-cross-l" x1="186" y1="52" x2="260" y2="140" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Brand Mark: continuous n -> e -> x ligature -->
+  <g transform="translate(24, 0)">
+    <path
+      d="M 44 136
+         C 38 92, 46 42, 68 42
+         C 90 42, 98 138, 122 138
+         C 144 138, 160 112, 160 88
+         C 160 72, 152 68, 142 68
+         C 130 68, 126 84, 128 102
+         C 130 124, 150 140, 174 138
+         C 192 136, 206 114, 252 50"
+      stroke="url(#nex-ribbon-l)"
+      stroke-width="18"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M 186 52 C 208 82, 234 112, 258 138"
+      stroke="url(#nex-cross-l)"
+      stroke-width="18"
+      stroke-linecap="round"
+      stroke-opacity="0.86"
+    />
+  </g>
+
+  <!-- Subtle vertical divider -->
+  <line x1="316" y1="48" x2="316" y2="132" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Minimalist Wordmark -->
+  <text x="346" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="48" font-weight="700" letter-spacing="-1.5" fill="#0F172A">nexus-kit</text>
+  <text x="348" y="128" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="16" font-weight="500" letter-spacing="0.2" fill="#475569">Spec-Driven Development for AI Agents</text>
+</svg>
