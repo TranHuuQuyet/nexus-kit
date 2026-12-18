@@ -1,148 +1,126 @@
 <p align="center">
-  <img src="docs/assets/logo.svg" alt="Nexus Kit Logo" width="180" />
+  <img src="docs/assets/logo.svg" alt="nexus-kit" width="160" />
 </p>
 
 <h1 align="center">nexus-kit</h1>
 
 <p align="center">
-  <b>English</b> | <a href="README.vi.md"><b>Tiếng Việt</b></a>
+  Spec-driven write gates for AI coding agents.
 </p>
-
-<h3 align="center">
-  Stop AI Vibe Coding. Every AI code edit requires a human-approved specification — enforced at Runtime, Pre-Commit, MCP, and CI/CD.
-</h3>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/create-nexus-kit"><img src="https://img.shields.io/npm/v/create-nexus-kit.svg" alt="npm version" /></a>
-  <a href="https://www.npmjs.com/package/create-nexus-kit"><img src="https://img.shields.io/npm/dt/create-nexus-kit.svg" alt="npm downloads" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-  <a href="https://github.com/TranHuuQuyet/nexus-kit/actions"><img src="https://github.com/TranHuuQuyet/nexus-kit/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
-  <a href="create-nexus-kit/package.json"><img src="https://img.shields.io/badge/dependencies-0-success" alt="Zero Dependencies" /></a>
-  <a href="create-nexus-kit/package.json"><img src="https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen" alt="Node.js >= 18" /></a>
+  <a href="https://github.com/TranHuuQuyet/nexus-kit/actions/workflows/ci.yml"><img src="https://github.com/TranHuuQuyet/nexus-kit/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
+  <a href="create-nexus-kit/package.json"><img src="https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg" alt="Node >= 18" /></a>
+  <a href="create-nexus-kit/package.json"><img src="https://img.shields.io/badge/dependencies-0-lightgrey.svg" alt="Zero Dependencies" /></a>
+</p>
+
+<p align="center">
+  <b>English</b> · <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
 ---
 
-## Why Nexus Kit?
+Markdown instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`) are advisory; coding agents routinely ignore them during long sessions or touch files outside the task scope.
 
-Prompt-only rules (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`) are polite suggestions — AI agents still drift out of scope, skip tests, or edit production code without a plan. **Nexus Kit** turns Spec-Driven Development (SDD) into **deterministic, zero-dependency hard gates** across your IDE, Git, MCP, and CI/CD.
+`nexus-kit` enforces specification-first workflows mechanically. Code inside configured guarded paths cannot be edited, committed, or merged unless an active specification in `.specify/tasks/` covers that path and carries a valid human-stamped SHA-256 hash.
 
-| Without Nexus Kit (Prompt-Only Rules) | With Nexus Kit (`v2.6.0`) |
-| :--- | :--- |
-| AI edits `src/` or `app/` freely without an approved spec ("vibe coding") | **Runtime Agent Hooks (`<50ms` offline)** intercept `PreToolUse` in Antigravity, Claude Code & Cursor and physically block unleased writes |
-| Old `Completed` specs act as a permanent license to keep editing forever | **Active Spec Lease** closes write leases when a spec is `Completed`/`Superseded` and blocks no-op touches, status downgrades & hash cloning |
-| AI can edit config/hooks, run `git commit --no-verify`, or self-approve | **Policy & Shell Hard Gate** blocks tampering with `.specify/`, hook configs, `.git/hooks`, `core.hooksPath`, `--no-verify`, and `--approve` |
-| Works only on one IDE or requires heavy frameworks/dependencies | **Zero third-party dependencies** (Node.js `>=18` built-ins only), works standalone across **6 AI IDEs** and monorepo `guardedPaths` globs |
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="nexus-kit runtime hook blocking an unapproved write, human approval, and spec status board" width="88%" />
+</p>
 
----
+## Install
 
-## 30-Second Quick Start
+Requires Node.js `>=18`. Zero external dependencies.
 
 ```bash
-# 1. Scaffold a new project with Git pre-commit + Cross-IDE Runtime Hooks
+# New project
 npx create-nexus-kit@latest my-app --preset nextjs --with-hooks --with-agent-hooks
 
-# 2. Or add Nexus Kit safely into an existing repo (never overwrites existing files)
+# Existing repository (skips existing files by default)
 npx create-nexus-kit@latest . --with-hooks --with-agent-hooks
-
-# 3. Verify your governance setup & view the live Spec Status Board
-npx create-nexus-kit@latest --doctor
-npx create-nexus-kit@latest board
 ```
 
 <details>
-<summary><b>More installation methods (Global CLI & Shell Script)</b></summary>
+<summary>Global CLI & shell installer</summary>
 
 ```bash
-# Global install (enables short `nexus-kit` command)
+# Global install (exposes the short `nexus-kit` binary)
 npm install -g create-nexus-kit
-nexus-kit init-hooks          # Install Git pre-commit hard gate
-nexus-kit init-agent-hooks    # Install Antigravity, Claude Code & Cursor runtime hooks
+nexus-kit init-hooks
+nexus-kit init-agent-hooks
 
-# Zero-Node Shell Script installer
+# Shell script (no Node.js required for scaffolding)
 curl -sL https://raw.githubusercontent.com/TranHuuQuyet/nexus-kit/main/create-nexus-kit/install.sh | bash -s -- --with-hooks --with-agent-hooks
 ```
 
 </details>
 
----
+## How it works
 
-## See It In Action
+Enforcement runs at four points using the same path matcher and spec lease rules:
 
-<p align="center">
-  <img src="docs/assets/demo.gif" alt="Nexus Kit Runtime Hook blocking un-specced AI edit, human approval, and live Spec Status Board" width="88%" />
-</p>
+1. **Runtime hooks (`hook-gate`)**: Integrates with `PreToolUse` and `Stop` hooks in Antigravity, Claude Code, and Cursor. Runs offline in under 50ms. Blocks writes to guarded paths without an active spec, blocks edits to `.specify/config.json` / `.specify/constitution.md` / hook configs / `.git/**`, and blocks shell bypasses (`git commit --no-verify`, `core.hooksPath`, `nexus-kit --approve`).
+2. **Git pre-commit (`init-hooks`)**: Verifies staged guarded files against active specs, validates SHA-256 hashes, and rejects no-op touches, status downgrades, or hash clones from already-closed specs in `HEAD`.
+3. **MCP server (`mcp`)**: Exposes read/verify/audit tools over `stdio` so agents can inspect constitution rules, check write leases, and run compliance audits. Spec approval is intentionally omitted from MCP.
+4. **CI pull request gate (`guard`)**: Audits PR diffs against the base branch, detects policy weakening in `.specify/config.json`, and writes a Markdown summary to `$GITHUB_STEP_SUMMARY` or a PR comment.
 
----
+### Active spec lease
 
-## How It Works: 4-Layer Deterministic Defense
+A specification grants write access to its `Target Path` only while its status is `Approved` or `In Progress` and its content matches `Approved-Hash`. Once marked `Completed` or `Superseded`, the lease closes automatically. Re-opening a closed spec requires bumping `Version`, resetting `Approved-Hash` to `Pending`, and re-running `--approve`.
 
-```mermaid
-flowchart LR
-    AI["AI Agent\n(Antigravity · Claude · Cursor)"] --> L1
-
-    subgraph Defense["Nexus Kit 4-Layer Enforcement"]
-        direction LR
-        L1["1. Runtime Hook\nPreToolUse / Stop\n(<50ms offline)"]
-        L2["2. Git Pre-Commit\nSHA-256 + Active Lease\n+ Anti-Reopen"]
-        L3["3. Native MCP Server\n7 Tools · 3 Resources\n+ Sampling Audit"]
-        L4["4. CI/CD Guard\nPR Diff + Policy Tamper\n+ Step Summary"]
-        L1 --> L2 --> L3 --> L4
-    end
-
-    L4 --> Main["Protected main branch\n(100% Spec-Backed Code)"]
-```
-
-### Configurable `guardedPaths` (Monorepos, Fullstack, Polyglot)
-No hardcoded `src/` lock-in. Configure which paths require an Active Spec Lease using linear-time ReDoS-safe globs (`src/**`, `app/**`, `packages/*/src/**`):
-
-- **Option 1 — `.specify/config.json` (highest priority):**
-  ```json
-  {
-    "guardedPaths": ["src/**", "app/**", "packages/*/src/**"],
-    "allowTestEdits": true
-  }
-  ```
-- **Option 2 — `.specify/constitution.md`:**
-  ```markdown
-  - **GUARDED PATHS:** `src/**`, `packages/*/src/**`
-  ```
-
----
-
-## Supported AI IDEs & Harnesses
-
-| IDE / Agent | Rules Adapter | Agent Skills (`SKILL.md`) | Runtime Hooks (`PreToolUse`/`Stop`) | Native MCP |
-| :--- | :--- | :---: | :---: | :---: |
-| **Google Antigravity** | `AGENTS.md` | `.agents/skills/` | `.agents/hooks.json` | Verified |
-| **Claude Code** | `CLAUDE.md` | `.agents/skills/` | `.claude/settings.json` | Verified |
-| **Cursor IDE** | `.cursor/rules/nexus-kit.mdc` | `.agents/skills/` | `.cursor/hooks.json` (`failClosed: true`) | Verified |
-| **Windsurf Cascade** | `.windsurfrules` | `.agents/skills/` | — | Verified |
-| **Cline / Roo Code** | `.clinerules` | `.agents/skills/` | — | Verified |
-| **GitHub Copilot** | `.github/copilot-instructions.md` | `.agents/skills/` | — | — |
-
----
-
-## Daily SDD Workflow
+## Workflow
 
 ```text
-1. Plan (/sdd-planner) ➔ 2. Human Approve (--approve) ➔ 3. Code (/sdd-coder) ➔ 4. Verify (/sdd-verifier)
+1. Plan (/sdd-planner)  ->  Draft .specify/tasks/001-feature-spec.md
+2. Approve (human)      ->  nexus-kit --approve .specify/tasks/001-feature-spec.md
+3. Implement            ->  Agent edits files within Target Path + writes tests
+4. Verify               ->  Check ACs [x], set Status: Completed, run nexus-kit --doctor
 ```
 
-1. **Plan (`/sdd-planner`)**: Ask your AI IDE to plan a feature. It reads `.specify/constitution.md`, asks clarifying questions, and drafts `.specify/tasks/001-feature-spec.md` (`Status: Draft`) with explicit `Target Path`, NFRs, and testable Acceptance Criteria (`AC-1`..`AC-N`).
-2. **Human Approval Gate (`--approve`)**: Review the spec and lock its cryptographic SHA-256 hash in your terminal *(AI agents can never self-approve)*:
-   ```bash
-   npx create-nexus-kit@latest --approve .specify/tasks/001-feature-spec.md
-   ```
-3. **Implement (`/sdd-coder`)**: The agent verifies `--verify-spec`, unlocks the **Active Spec Lease** strictly for `Target Path`, and implements via TDD Red-Green-Refactor.
-4. **Verify & Close (`/sdd-verifier`)**: Audits scope leaks, runs anti-fake test checks, verifies every AC (`- [x]`), sets `Status: Completed` (automatically closing the write lease), and runs `--doctor`.
+Useful daily commands:
 
----
+```bash
+nexus-kit --approve .specify/tasks/001-feature-spec.md   # Stamp SHA-256 hash (human only)
+nexus-kit --verify-spec .specify/tasks/001-feature-spec.md
+nexus-kit board                                          # Print spec status table (--json supported)
+nexus-kit --doctor                                       # Validate specs, hashes, skills, adapters, hooks
+```
 
-## Native MCP Server & CI/CD GitHub Action
+Test files (`*.test.*`, `*.spec.*`, `tests/**`) remain editable by default (`allowTestEdits: true`) so TDD works before implementation. For urgent hotfixes, a human can include `[skip-spec]` in the commit message.
 
-### 1. Native MCP Server (`stdio`, Zero Dependencies)
-Add to `.cursor/mcp.json`, Claude Desktop (`claude_desktop_config.json`), or your Antigravity MCP config:
+## Configuration
+
+Guarded paths default to common source directories (`src/`, `lib/`, `app/`, `packages/`, etc.) and support linear-time globs (`*`, `**`). Override them in `.specify/config.json`:
+
+```json
+{
+  "guardedPaths": ["src/**", "app/**", "packages/*/src/**"],
+  "allowTestEdits": true
+}
+```
+
+Or declare them in `.specify/constitution.md`:
+
+```markdown
+- **GUARDED PATHS:** `src/**`, `packages/*/src/**`
+```
+
+## IDE support
+
+| Environment | Rules file | Skills | Runtime hooks | MCP |
+| :--- | :--- | :---: | :---: | :---: |
+| Antigravity | `AGENTS.md` | `.agents/skills/` | `.agents/hooks.json` | Yes |
+| Claude Code | `CLAUDE.md` | `.agents/skills/` | `.claude/settings.json` | Yes |
+| Cursor | `.cursor/rules/nexus-kit.mdc` | `.agents/skills/` | `.cursor/hooks.json` | Yes |
+| Windsurf | `.windsurfrules` | `.agents/skills/` | — | Yes |
+| Cline / Roo Code | `.clinerules` | `.agents/skills/` | — | Yes |
+| GitHub Copilot | `.github/copilot-instructions.md` | `.agents/skills/` | — | — |
+
+## MCP server
+
+Add to `.cursor/mcp.json`, Claude Desktop (`claude_desktop_config.json`), or Antigravity MCP settings:
 
 ```json
 {
@@ -155,15 +133,14 @@ Add to `.cursor/mcp.json`, Claude Desktop (`claude_desktop_config.json`), or you
 }
 ```
 
-- **7 Tools:** `nexus_check_constitution`, `nexus_get_specs`, `nexus_verify_spec`, `nexus_check_write_lease`, `nexus_audit_compliance`, `nexus_create_spec`, `nexus_doctor` *(approval is intentionally excluded to prevent AI self-approval)*
-- **3 Resources:** `nexus://constitution`, `nexus://specs`, `nexus://board`
-- **3 Prompts:** `sdd_plan`, `sdd_implement`, `sdd_verify`
+- **Tools**: `nexus_check_constitution`, `nexus_get_specs`, `nexus_verify_spec`, `nexus_check_write_lease`, `nexus_audit_compliance`, `nexus_create_spec`, `nexus_doctor`
+- **Resources**: `nexus://constitution`, `nexus://specs`, `nexus://board`
+- **Prompts**: `sdd_plan`, `sdd_implement`, `sdd_verify`
 
-### 2. GitHub Action (`Nexus Kit Guard`)
-Enforce Active Spec Leases and detect hash drift or policy tampering on every Pull Request:
+## GitHub Action
 
 ```yaml
-name: Nexus Kit Spec Guard
+name: Nexus Kit Guard
 on: [pull_request]
 jobs:
   spec-guard:
@@ -172,65 +149,36 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: TranHuuQuyet/nexus-kit@v2.6.0
+      - uses: TranHuuQuyet/nexus-kit@v2.6.1
         with:
           strict: 'true'
           comment-pr: 'true'
 ```
 
----
-
-## CLI Reference & Presets
+## CLI reference
 
 <details>
-<summary><b>All CLI Commands & Flags</b></summary>
+<summary>All subcommands, flags, and presets</summary>
 
 ```bash
-# Scaffolding & Hook Setup
-npx create-nexus-kit@latest [dir] [--preset nextjs|fastapi|nestjs|react|node] [--with-hooks] [--with-agent-hooks] [--force]
-npx create-nexus-kit@latest init-hooks [dir] [--force]
-npx create-nexus-kit@latest init-agent-hooks [dir] [--harness all|antigravity|claude|cursor] [--force]
-
-# Spec Lifecycle & Verification
-npx create-nexus-kit@latest --approve .specify/tasks/001-feature-spec.md
-npx create-nexus-kit@latest --verify-spec .specify/tasks/001-feature-spec.md
-npx create-nexus-kit@latest board [--json]
-npx create-nexus-kit@latest --doctor
-
-# Runtime Gate, CI Guard & MCP
-npx create-nexus-kit@latest hook-gate [dir] [--harness auto|antigravity|claude|cursor] [--event auto|PreToolUse|Stop]
-npx create-nexus-kit@latest guard [dir] [--base origin/main] [--strict] [--warn-only] [--json]
-npx create-nexus-kit@latest mcp
+nexus-kit [dir] [--preset nextjs|fastapi|nestjs|react|node] [--with-hooks] [--with-agent-hooks] [--force]
+nexus-kit init-hooks [dir] [--force]
+nexus-kit init-agent-hooks [dir] [--harness all|antigravity|claude|cursor] [--force]
+nexus-kit hook-gate [dir] [--harness auto|antigravity|claude|cursor] [--event auto|PreToolUse|Stop]
+nexus-kit --approve <spec-file>
+nexus-kit --verify-spec <spec-file>
+nexus-kit board [--json]
+nexus-kit guard [dir] [--base origin/main] [--strict] [--warn-only] [--json]
+nexus-kit mcp
+nexus-kit --doctor [dir]
 ```
 
-**Tech Stack Presets (`--preset`):** `nextjs` (`next`), `fastapi` (`python`), `nestjs` (`nest`), `react` (`vite`), `node` (`minimal`).
+Built-in presets (`--preset`): `nextjs`, `fastapi`, `nestjs`, `react`, `node`.
+
+Compatible with [Spec Kit](https://github.com/github/spec-kit) (`.specify/`) and [Agent Skills](https://github.com/anthropics/agent-skills) (`.agents/skills/*/SKILL.md`), with no runtime dependency on either repository.
 
 </details>
 
-<details>
-<summary><b>Repository Structure & Upstream Compatibility</b></summary>
+## License
 
-Nexus Kit works **standalone out of the box** while staying 100% compatible with [Spec Kit](https://github.com/github/spec-kit) (`.specify/`) and [Agent Skills](https://github.com/anthropics/agent-skills) (`.agents/skills/*/SKILL.md`).
-
-```text
-nexus-kit/
-├── .specify/                         # Constitution, config.json, templates & versioned task specs
-├── .agents/skills/                   # sdd-planner, sdd-coder, sdd-verifier (SKILL.md)
-├── .agents/hooks.json                # Antigravity PreToolUse / Stop runtime hooks (installed locally)
-├── .claude/settings.json             # Claude Code PreToolUse / Stop runtime hooks (installed locally)
-├── .cursor/hooks.json                # Cursor preToolUse / beforeShellExecution / stop hooks
-├── AGENTS.md / CLAUDE.md / ...       # Verified IDE adapters across 6 AI coding environments
-├── action.yml                        # Reusable GitHub Action (Nexus Kit Guard)
-├── create-nexus-kit/                 # Zero-dependency npm CLI package
-└── docs/assets/                      # Visual assets & demo scripts
-```
-
-</details>
-
----
-
-## License & Governance
-
-- **License:** [MIT License](LICENSE) © 2026 [Tran Huu Quyet](https://github.com/TranHuuQuyet).
-- **Upstream Standards:** Compatible with [Spec Kit](https://github.com/github/spec-kit) and [Agent Skills](https://github.com/anthropics/agent-skills).
-- **Disclaimer:** Provided "AS IS", without warranty of any kind. Users remain responsible for reviewing, testing, and approving all AI-generated code prior to production deployment.
+[MIT](LICENSE) © 2026 [Tran Huu Quyet](https://github.com/TranHuuQuyet)
