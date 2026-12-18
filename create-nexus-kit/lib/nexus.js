@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const VERSION = '2.6.0';
+export const VERSION = '2.6.1';
 
 export const VALID_SPEC_STATUSES = [
   'Draft',

@@ -1,6 +1,9 @@
 name: 'Nexus Kit Guard'
 description: 'Enforce Spec-Driven Development (SDD) gates and prevent Vibe Coding on Pull Requests'
 author: 'Tran Huu Quyet'
+branding:
+  icon: 'shield'
+  color: 'blue'
 inputs:
   base:
     description: 'Base branch or ref to diff against (default: origin/main or github.base_ref)'

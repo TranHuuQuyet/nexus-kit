@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.6.1] - 2026-12-18
+
+### Changed
+- Redesigned English, Vietnamese, and npm package READMEs with custom `nex` vector SVG logo and 321 KB animated Runtime Hook demo GIF (`docs/assets/demo.gif`).
+- Added GitHub Marketplace `branding` (`icon: shield`, `color: blue`) to `action.yml`.
+
+### Fixed
+- Fixed GitHub Actions CI workflow (`fetch-depth: 0` + tracked `dist/agensi/nexus-kit/`).
+
+---
+
 ## [2.6.0] - 2026-12-18
 
 ### Added
