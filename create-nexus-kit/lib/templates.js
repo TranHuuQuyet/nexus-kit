@@ -21,77 +21,78 @@ export const TEMPLATES = {
 
 ---
 
-## 1. Overview & Objective
+## 1. Overview & Clarified Decisions
 
 ### 1.1 Problem Statement
-*Mô tả ngắn gọn bối cảnh và vấn đề thực tế cần giải quyết.*
+*Concise 1–3 sentence description of the problem and concrete goal.*
 
-### 1.2 User Stories
-- **As a** \`[vai trò người dùng]\`, **I want** \`[hành động / chức năng]\` **so that** \`[giá trị mang lại]\`.
+### 1.2 Clarified Decisions
+| Question / Ambiguity | Agreed Decision |
+| :--- | :--- |
+| [Boundary / failure mode / trade-off] | [Human-confirmed choice] |
 
-### 1.3 Scope Boundaries (Ranh giới phạm vi)
-- **In-Scope (Bắt buộc làm):**
-  - [Liệt kê các module / chức năng cần xây dựng]
-- **Out-of-Scope (Tuyệt đối không làm trong task này):**
-  - [Liệt kê các chức năng chưa cần thiết để ngăn chặn AI Vibe Coding]
+### 1.3 Scope Boundaries
+- **In-Scope:**
+  - [Explicitly required capability or behavior]
+- **Out-of-Scope:**
+  - [Explicitly excluded item to prevent scope creep]
 
 ---
 
-## 2. Data Models & Interface Contracts
+## 2. Public Interface & Deep Module Map
 
-### 2.1 Domain Models (TypeScript / Schemas)
+*Human owns the public interface and module boundaries; AI implements the internals. Prefer 1–3 deep modules (small export surface, rich cohesive internals) over fragmented shallow helpers.*
+
+### 2.1 Module Map & Exported Signatures
+| File (Explicit \`Target Path\`) | Responsibility | Exported Symbols |
+| :--- | :--- | :--- |
+| \`src/module.ts\` | [Single cohesive domain responsibility] | \`executeAction\`, \`ActionInput\`, \`ActionResult\` |
+
 \`\`\`typescript
-export interface EntityModel {
-  id: string;          // UUID v4
-  title: string;       // Non-empty string
-  createdAt: string;   // ISO 8601 UTC
+export interface ActionInput {
+  id: string;
 }
+
+export interface ActionResult {
+  ok: boolean;
+  error?: string;
+}
+
+export function executeAction(input: ActionInput): ActionResult;
 \`\`\`
 
-### 2.2 API / CLI / Component Contracts
-- **Input / Signature:**
-- **Output / Return Type:**
-- **Failure Responses:**
-
-### 2.3 Non-Functional Requirements (NFRs)
-- **Performance Budget:** [e.g. latency < 200ms, bundle size impact < 5KB]
-- **Security & Privacy:** [e.g. input sanitization, zero plain-text secrets, OWASP compliance]
-- **Backward Compatibility & Migrations:** [e.g. non-breaking changes, migration steps]
+### 2.2 Non-Functional Requirements (NFRs)
+- **Performance Budget:** [e.g. latency < 50ms, O(N) complexity]
+- **Security & Privacy:** [e.g. input validation, zero plain-text secrets, path containment]
+- **Backward Compatibility & Migrations:** [e.g. non-breaking public API, fallback behavior]
 
 ---
 
-## 3. Logic Flow & State Transitions
+## 3. Logic Flow & Edge Cases
 
 \`\`\`mermaid
 flowchart TD
-    Start([Nhận yêu cầu]) --> Validate{Validate Schema}
-    Validate -- Không hợp lệ --> ErrorHandler[Throw ValidationError]
-    Validate -- Hợp lệ --> ExecuteLogic[Thực thi logic nghiệp vụ]
-    ExecuteLogic --> SaveStorage[Ghi nhận vào Storage / State]
-    SaveStorage --> ReturnResult([Trả về kết quả chuẩn hóa])
+    Input([Input]) --> Validate{Valid?}
+    Validate -- No --> Err[Return structured error]
+    Validate -- Yes --> Core[Deep module logic]
+    Core --> Output([Return ActionResult])
 \`\`\`
 
----
-
-## 4. Edge Cases & Error Handling
-
-- [ ] **Empty / Null Input**: Xử lý đầu vào rỗng.
-- [ ] **Timeout / Network Failure**: Xử lý lỗi kết nối hoặc gián đoạn.
-- [ ] **Duplicate / Idempotency**: Xử lý trường hợp thao tác lặp lại.
+- [ ] **Empty / Invalid Input**: Reject explicitly with structured error.
+- [ ] **Failure / Boundary Limit**: Handle timeout, missing resource, or idempotency deterministically.
 
 ---
 
-## 5. Acceptance Criteria (Tiêu chí nghiệm thu)
+## 4. Acceptance Criteria
 
-- [ ] **AC-1**: Dữ liệu đầu vào bắt buộc được validate qua schema tường minh.
-- [ ] **AC-2**: Thực thi đúng luồng xử lý và trả về đúng hợp đồng đã cam kết.
-- [ ] **AC-3**: Xử lý đầy đủ các trường hợp biên tại mục 4.
-- [ ] **AC-4**: Không sử dụng \`any\`, tuân thủ 100% \`constitution.md\`.
-- [ ] **AC-5**: Có unit test bao phủ luồng chính và ít nhất 2 trường hợp lỗi biên.
+- [ ] **AC-1**: Exported signatures in code match Section 2.1 verbatim.
+- [ ] **AC-2**: Core flow handles valid inputs and returns the exact contracted output shape.
+- [ ] **AC-3**: All documented Edge Cases in Section 3 are covered explicitly.
+- [ ] **AC-4**: Boundary-first automated tests prove Red -> Green execution (exit 0) with zero fake assertions or over-mocking.
 
 ---
 
-## 6. Change Log
+## 5. Change Log
 
 | Version | Date | Author | Summary |
 | :--- | :--- | :--- | :--- |
@@ -109,30 +110,33 @@ Trigger this skill when the user asks to plan a feature, design architecture, mo
 
 ## Hard Guardrails
 - **NEVER write or modify application code in \`src/\` during the planning phase.**
-- **Do NOT assume ambiguous requirements.** Surface assumptions explicitly and ask clarifying questions before finalizing a spec.
+- **NEVER guess ambiguous requirements.** Do not draft a spec file on turn 1 when intent, interface, or trade-offs are unclear.
+- **NEVER ask questions answerable by reading the codebase first** (tech stack, test runner, existing modules, conventions).
 - **CHANGE MANAGEMENT**: If modifying an already-approved spec, you MUST increment \`Version\`, record the change in \`## Change Log\`, reset \`Status\` to \`In Review\`, and set \`Approved-Hash\` to \`Pending\`.
 
 ## Workflow
 1. **Read Constitution**: ALWAYS read \`.specify/constitution.md\` first to verify tech stack constraints, typing rules, and quality gates.
 2. **Pre-flight Codebase Inspection & Blueprint**:
-   - Inspect existing domain models, utilities, and libraries in the workspace to reuse existing contracts and prevent duplicate code.
+   - Inspect existing domain models, modules, tests, and utilities in the workspace to reuse existing contracts and prevent duplicate code.
    - Read \`.specify/templates/spec-template.md\` as the mandatory structural template.
-3. **Socratic Clarifying Probing & Assumptions**:
-   - Surface hidden assumptions immediately (e.g., auth mechanism, storage engine, validation library).
-   - If the request is underspecified or architectural choices exist, perform **Socratic Clarifying Probing**: ask concise questions offering concrete options (e.g. \`[Option A: ...]\`, \`[Option B: ...]\`, \`[Option C: ...]\`) so the user can resolve ambiguity before drafting.
-4. **Enforce Strict Scope Lock**:
-   - Partition capabilities into **In-Scope** (explicitly required) and **Out-of-Scope** (explicitly excluded to prevent AI scope creep).
-5. **Author Deterministic Contracts & NFRs**:
-   - Define explicit Domain Models / Schemas (TypeScript interfaces, Zod/JSON schemas, error types).
-   - Specify Non-Functional Requirements (NFRs: latency budgets, security/OWASP constraints, backward compatibility/migrations).
-   - Map Logic Flows & State Transitions using Mermaid diagrams.
-   - Enumerate Edge Cases (null/empty input, network timeout, idempotency, boundary limits).
-   - Assign verifiable Acceptance Criteria IDs (\`AC-1\`, \`AC-2\`, etc.).
+3. **Adaptive Socratic Clarifying Probing**:
+   - Surface hidden assumptions immediately across 4 axes: **Public Interface**, **Failure/Edge Behavior**, **Module Boundaries**, and **Explicit Non-Goals**.
+   - **If ambiguous or trade-offs exist**: Do NOT write the spec file yet. Perform **Adaptive Socratic Probing** — ask 1–3 concise, high-signal questions per turn offering concrete choices (\`[Option A: ...]\` recommended first, \`[Option B: ...]\`, \`[Option C: ...]\`) until ambiguity is eliminated.
+   - **If the request is already concrete and unambiguous**: Present a single compact confirmation summary of your assumptions, proposed public interface, and module map before writing the spec.
+   - Record all resolved answers concisely in \`### 1.2 Clarified Decisions\`.
+4. **Interface-First & Deep Modules Design**:
+   - **Human owns the interface; AI owns the internals.** Define exact exported function/class/type signatures and failure outputs in \`## 2. Public Interface & Deep Module Map\` with minimal filler prose.
+   - Consolidate cohesive logic into **few Deep Modules** (small public export surface, rich internal logic). Prohibit unnecessary **shallow wrapper** / pass-through file sprawl (e.g. scattering 15-line single-function files across \`utils/\` or \`helpers/\`).
+   - **Prefer explicit file paths in \`Target Path\`** (e.g. \`src/auth/session.ts\`, \`tests/auth.test.ts\`) instead of broad globs (\`src/**\`) so Nexus Kit's Active Spec Lease mechanically prevents unapproved file sprawl.
+   - Partition capabilities strictly into **In-Scope** and **Out-of-Scope**.
+5. **Specify NFRs, Edge Cases & Verifiable ACs**:
+   - Define Non-Functional Requirements (NFRs: Performance Budget, Security & Privacy, Backward Compatibility).
+   - Map key Logic Flows, Edge Cases (null/empty input, failure modes, idempotency), and testable Acceptance Criteria (\`AC-1\`, \`AC-2\`...).
 6. **Version & Save Specification**:
    - Set \`Status: Draft\` (or \`In Review\` for changes), \`Version: 1.0.0\` (or bumped semantic version), and \`Approved-Hash: Pending\`.
    - Save into \`.specify/tasks/\` with an incrementing numeric prefix and descriptive kebab-case name (e.g., \`002-feature-name-spec.md\`).
 7. **Human Approval Gate & Status Board**:
-   - Present a summary of the spec, instruct the user to approve it (e.g., by running \`npx create-nexus-kit --approve .specify/tasks/<file>.md\`) before \`sdd-coder\` is permitted to execute, and display the current **Spec Status Board** in your response (read MCP \`nexus://board\`, or run \`nexus-kit board\` / \`npx create-nexus-kit board\`, or render a Markdown table \`ID | Ver | Status | Integrity | Criteria | Progress | Title\` directly from \`.specify/tasks/\` if offline).
+   - Present a concise summary of the public interface, module map, and spec, instruct the user to approve it (by running \`npx create-nexus-kit --approve .specify/tasks/<file>.md\`) before \`sdd-coder\` is permitted to execute, and display the current **Spec Status Board** in your response (read MCP \`nexus://board\`, or run \`nexus-kit board\` / \`npx create-nexus-kit board\`, or render a Markdown table \`ID | Ver | Status | Integrity | Criteria | Progress | Title\` directly from \`.specify/tasks/\` if offline).
 
 ## Agent Handoff Protocol
 - **Subagent Delegation (Exploration)**: When researching existing architecture or external docs, spawn or delegate to an exploration subagent (e.g. \`researcher\`) to explore the codebase without cluttering planning context.
@@ -151,34 +155,37 @@ Trigger this skill when the user asks to implement code or complete a task that 
 ## Hard Guardrails
 - **NO SPEC, NO CODE**: Refuse to write code if no corresponding specification exists in \`.specify/tasks/\`. Redirect to \`sdd-planner\` instead.
 - **APPROVAL & DRIFT GATE**: NEVER implement a spec whose \`Status\` is \`Draft\`, \`In Review\`, or \`Superseded\`, or whose \`Approved-Hash\` fails integrity verification (\`npx create-nexus-kit --verify-spec <spec-path>\`). If requirements changed after approval, stop and require human re-approval first.
-- **ZERO SCOPE CREEP**: Implement ONLY items explicitly defined in the spec's \`In-Scope\` section. Never touch unrelated files or perform unsolicited refactoring.
+- **INTERFACE FIDELITY**: Implement the **exact** public interface, exported symbol names, parameter shapes, and return/error types approved in the spec. Never silently rename functions, change signatures, or claim compliance in prose while diverging in code.
+- **ZERO SCOPE CREEP & DEEP MODULES**: Implement ONLY items in \`In-Scope\` inside the explicit \`Target Path\` files. Keep cohesive logic inside approved Deep Modules; never spawn unapproved shallow wrapper/helper files.
 - **NO HALLUCINATED DEPENDENCIES**: Never install third-party packages not authorized in the spec or \`.specify/constitution.md\`.
-- **BOUNDED SELF-HEALING & NO FAKE PASSES**: Never lower the quality bar to force tests to pass (never delete tests, comment out assertions, or replace checks with trivial assertions). Auto-remediation is bounded to a maximum of 3 iterations; if unresolved, halt and escalate.
+- **BOUNDED SELF-HEALING & NO FAKE PASSES**: Never lower the quality bar to force tests to pass (never delete tests, skip assertions, or write trivial checks). Auto-remediation is bounded to a maximum of 3 iterations; if unresolved, halt and escalate.
 
 ## Workflow
 1. **Verify Approval & Integrity Gate**:
    - Read the target specification in \`.specify/tasks/\` completely.
    - Verify \`Status\` is \`Approved\` or \`In Progress\`.
    - Run \`npx create-nexus-kit --verify-spec .specify/tasks/<spec-file>.md\` (or verify \`Approved-Hash\`) to confirm the spec is neither unapproved nor stale/modified since approval.
-2. **Enforce Constitution & Contracts**: Read \`.specify/constitution.md\` to strictly honor tech stack, strict typing (no \`any\` or blind casts), and error handling standards.
-3. **Mandatory TDD Red-Green-Refactor Loop**:
+2. **Enforce Constitution & Public Interface Contracts**:
+   - Read \`.specify/constitution.md\` to honor tech stack, strict typing (no \`any\` or blind casts), and error handling standards.
+   - Lock onto the exact exported signatures and Deep Module boundaries defined in \`## 2. Public Interface & Deep Module Map\`.
+3. **Mandatory Boundary-First TDD Red-Green-Refactor Loop**:
    - **Step 3.1: Red Phase (Test First)**:
-     * Author automated unit/integration tests directly mapping each Acceptance Criterion (\`AC-1\`..\`AC-N\`) and edge case before touching \`src/\`.
-     * Execute test runner and confirm tests fail as expected (\`Red\`) due to missing implementation.
-   - **Step 3.2: Green Phase (Minimal Implementation)**:
-     * Write clean, type-safe implementation code inside \`src/\` conforming strictly to the spec's Domain Models and Interface Contracts.
-     * Run tests and confirm all pass with zero warnings (\`Green\`).
+     * Author **Boundary-First** automated tests targeting the spec's public interface, every Acceptance Criterion (\`AC-1\`..\`AC-N\`), and documented Edge Cases before editing implementation files in \`src/\`.
+     * Prefer real boundaries (temp directories, in-memory stores, real CLI/HTTP calls) over mocking the unit under test.
+     * Execute the test runner and **observe genuine failure (\`Red\`)** due to missing implementation before coding.
+   - **Step 3.2: Green Phase (Minimal Deep Implementation)**:
+     * Write clean, cohesive, type-safe code inside the approved Deep Modules in \`src/\` matching the spec's exact public interface.
+     * Execute the test suite and **observe exit code 0 (\`Green\`)** with zero skipped tests or warnings.
    - **Step 3.3: Refactor Phase (Hardening)**:
-     * Clean up code, remove duplication, and handle documented Edge Cases explicitly (never leave empty \`catch {}\` blocks or unhandled promises).
+     * Simplify internals, remove duplication without introducing shallow pass-through wrappers, and explicitly handle every Edge Case (never leave empty \`catch {}\` blocks or unhandled promises). Re-run tests to confirm green.
 4. **Bounded Self-Healing**:
-   - If tests or linters fail during development, read the full error stack trace to diagnose the root cause.
-   - Auto-repair the implementation (maximum 3 iterations).
-   - If still failing after 3 attempts, halt immediately and present the diagnostic failure log to the user.
+   - If tests, type checks, or linters fail, read the full stack trace to fix the root cause (maximum 3 iterations).
+   - If still failing after 3 attempts, halt immediately and report the diagnostic log to the user.
 5. **Handover to Verifier & Status Board**: Invoke \`sdd-verifier\` to audit the implementation against all Acceptance Criteria before claiming task completion, and include the updated **Spec Status Board** in your chat report (via MCP \`nexus://board\`, CLI \`nexus-kit board\`, or Markdown fallback table from \`.specify/tasks/\`).
 
 ## Agent Handoff Protocol
 - **Subagent Delegation (Isolated TDD)**: When executing extensive test suites or refactoring, delegate test execution to an isolated subagent or background task runner.
-- **Handoff to Verifier**: Once the TDD Red-Green loop passes with zero warnings, conclude your turn by directly prompting invocation of \`sdd-verifier\` (e.g. \`/sdd-verifier\`) along with the live Spec Status Board.
+- **Handoff to Verifier**: Once the Boundary-First TDD Red-Green loop passes with exit code 0, conclude your turn by directly prompting invocation of \`sdd-verifier\` (e.g. \`/sdd-verifier\`) along with the live Spec Status Board.
 `,
 
   verifierSkill: `---
@@ -193,32 +200,33 @@ Trigger this skill immediately after \`sdd-coder\` finishes implementing code, b
 ## Hard Guardrails
 - **ZERO TRUST AUDIT**: Never assume an implementation works or matches the spec by memory. Read the actual source files and observe live command outputs.
 - **NO PARTIAL PASSES**: All Acceptance Criteria (\`AC-1\`..\`AC-N\`) and all tests must pass without skipped assertions. Never mark \`Status: Completed\` if any AC remains unchecked (\`- [ ]\`).
-- **ANTI-FAKE TEST GATE**: Never accept tests with empty bodies, trivial assertions (e.g. \`expect(true).toBe(true)\`), commented-out checks, or over-mocking that circumvents real logic execution.
-- **SCOPE INTEGRITY GATE**: Fail the verification if unstaged/staged git changes include files outside the spec's \`Target Path\` or unauthorized dependencies in \`package.json\`.
+- **INTERFACE-TO-CODE PARITY GATE**: Fail verification if actual exported function/class/type signatures or failure shapes in code diverge from the spec's approved public interface ("talking one way, coding another").
+- **ANTI-FAKE TEST & EXECUTION PROOF GATE**: Never accept tests with empty bodies, trivial assertions (e.g. \`expect(true).toBe(true)\`), skipped checks, or over-mocking that bypasses real logic execution. Require observed live execution output (\`exit 0\`).
+- **SCOPE INTEGRITY GATE**: Fail verification if unstaged/staged git changes include files outside the spec's \`Target Path\` or unauthorized dependencies in \`package.json\`.
 
 ## Workflow
 1. **Extract Spec Contract & Integrity**:
    - Read the target specification document in \`.specify/tasks/\`.
    - Verify \`Approved-Hash\` integrity has not drifted unexpectedly during implementation.
-   - Extract all Acceptance Criteria (\`AC-1\`, \`AC-2\`...), \`In-Scope\` bounds, \`Out-of-Scope\` prohibitions, Non-Functional Requirements (NFRs), and \`Edge Cases\`.
+   - Extract the approved Public Interface signatures, Acceptance Criteria (\`AC-1\`, \`AC-2\`...), \`In-Scope\` bounds, \`Out-of-Scope\` prohibitions, Non-Functional Requirements (NFRs), and \`Edge Cases\`.
 2. **Git Diff Scope & Dependency Leak Check**:
    - Run \`git status --porcelain\` and \`git diff --name-only\` to verify all changed files are strictly within \`Target Path\` and \`In-Scope\`.
    - Inspect package manifests (e.g. \`package.json\`) to confirm zero unauthorized dependencies were added.
-3. **Anti-Fake Test & Quality Audit**:
-   - Inspect all written test files.
-   - Verify each Acceptance Criterion has non-trivial, affirmative and negative assertions (no empty tests or bypassed checks).
-4. **Build Traceability Matrix**:
-   - Inspect files in \`src/\` and map every Acceptance Criterion to the exact file path and line range implementing it.
-   - Verify code against \`.specify/constitution.md\`: explicit types (no \`any\`), structured validation, and robust error handling.
-5. **Run Automated Gates**:
-   - Execute project tests, type checks, linters, and \`npx create-nexus-kit --doctor\` directly in the terminal and observe full outputs.
-6. **Finalize, Emit Verification Report & Status Board**:
-   - Render a Traceability & Compliance table marking each AC as \`[PASSED]\` or \`[FAILED]\` with observed evidence.
-   - Only if all checks pass: mark ACs as \`- [x]\` and update \`Status\` to \`Completed\`. Otherwise block completion and hand specific remediation items back to \`sdd-coder\`.
+3. **Interface-to-Code Parity & Deep Module / Anti-Sprawl Audit**:
+   - Compare every exported symbol, parameter shape, return type, and error behavior in \`src/\` 1-to-1 against \`## 2. Public Interface & Deep Module Map\` in the spec.
+   - Inspect newly added files in \`git diff\`: flag unnecessary **shallow wrapper** / pass-through files (exempting legitimate \`types.*\`, \`constants.*\`, \`index.*\` contract/barrel files) and flag **god-files** mixing unrelated domain responsibilities.
+4. **Anti-Fake Test & Quality Audit**:
+   - Inspect all written test files to verify boundary-first coverage with affirmative and negative assertions (no empty tests, skipped assertions, or over-mocking of the unit under test).
+5. **Run Automated Gates (Real Execution Proof)**:
+   - Execute project tests, type checks, linters, \`npx create-nexus-kit --doctor\`, and (where applicable) a real CLI/entrypoint smoke check directly in the terminal. Observe actual **Execution Proof** (\`exit 0\`).
+6. **Build Traceability Matrix, Finalize & Emit Status Board**:
+   - Map every Acceptance Criterion to exact file paths, line ranges, and observed test evidence (\`[PASSED]\` or \`[FAILED]\`).
+   - Verify compliance with \`.specify/constitution.md\` (explicit types, no \`any\`, structured validation, explicit error handling).
+   - Only if 100% of checks pass: mark ACs as \`- [x]\` and update \`Status\` to \`Completed\`. Otherwise block completion and hand specific remediation items back to \`sdd-coder\`.
    - Always conclude your response by displaying the live **Spec Status Board** in chat: prefer MCP resource \`nexus://board\`, otherwise run \`nexus-kit board\` / \`npx create-nexus-kit board\`, or if offline/sandboxed render a Markdown table (\`ID | Ver | Status | Integrity | Criteria | Progress | Title\`) directly from \`.specify/tasks/\`.
 
 ## Agent Handoff Protocol
-- **Remediation Handoff**: If any Acceptance Criteria or tests fail during verification, reject completion and immediately hand off a structured remediation checklist back to \`sdd-coder\` (e.g. \`/sdd-coder\`).
+- **Remediation Handoff**: If any Acceptance Criteria, interface parity check, or tests fail during verification, reject completion and immediately hand off a structured remediation checklist back to \`sdd-coder\` (e.g. \`/sdd-coder\`).
 - **Completion Handoff**: When 100% of Acceptance Criteria pass, mark \`Status: Completed\`, render the final Spec Status Board, and signal task closure to the user and team.
 `,
 

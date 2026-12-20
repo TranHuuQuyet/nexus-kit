@@ -12,77 +12,78 @@
 
 ---
 
-## 1. Overview & Objective
+## 1. Overview & Clarified Decisions
 
 ### 1.1 Problem Statement
-*Mô tả ngắn gọn bối cảnh và vấn đề thực tế cần giải quyết.*
+*Concise 1–3 sentence description of the problem and concrete goal.*
 
-### 1.2 User Stories
-- **As a** `[vai trò người dùng]`, **I want** `[hành động / chức năng]` **so that** `[giá trị mang lại]`.
+### 1.2 Clarified Decisions
+| Question / Ambiguity | Agreed Decision |
+| :--- | :--- |
+| [Boundary / failure mode / trade-off] | [Human-confirmed choice] |
 
-### 1.3 Scope Boundaries (Ranh giới phạm vi)
-- **In-Scope (Bắt buộc làm):**
-  - [Liệt kê các module / chức năng cần xây dựng]
-- **Out-of-Scope (Tuyệt đối không làm trong task này):**
-  - [Liệt kê các chức năng chưa cần thiết để ngăn chặn AI Vibe Coding]
+### 1.3 Scope Boundaries
+- **In-Scope:**
+  - [Explicitly required capability or behavior]
+- **Out-of-Scope:**
+  - [Explicitly excluded item to prevent scope creep]
 
 ---
 
-## 2. Data Models & Interface Contracts
+## 2. Public Interface & Deep Module Map
 
-### 2.1 Domain Models (TypeScript / Schemas)
+*Human owns the public interface and module boundaries; AI implements the internals. Prefer 1–3 deep modules (small export surface, rich cohesive internals) over fragmented shallow helpers.*
+
+### 2.1 Module Map & Exported Signatures
+| File (Explicit `Target Path`) | Responsibility | Exported Symbols |
+| :--- | :--- | :--- |
+| `src/module.ts` | [Single cohesive domain responsibility] | `executeAction`, `ActionInput`, `ActionResult` |
+
 ```typescript
-export interface EntityModel {
-  id: string;          // UUID v4
-  title: string;       // Non-empty string
-  createdAt: string;   // ISO 8601 UTC
+export interface ActionInput {
+  id: string;
 }
+
+export interface ActionResult {
+  ok: boolean;
+  error?: string;
+}
+
+export function executeAction(input: ActionInput): ActionResult;
 ```
 
-### 2.2 API / CLI / Component Contracts
-- **Input / Signature:**
-- **Output / Return Type:**
-- **Failure Responses:**
-
-### 2.3 Non-Functional Requirements (NFRs)
-- **Performance Budget:** [e.g. latency < 200ms, bundle size impact < 5KB]
-- **Security & Privacy:** [e.g. input sanitization, zero plain-text secrets, OWASP compliance]
-- **Backward Compatibility & Migrations:** [e.g. non-breaking changes, migration steps]
+### 2.2 Non-Functional Requirements (NFRs)
+- **Performance Budget:** [e.g. latency < 50ms, O(N) complexity]
+- **Security & Privacy:** [e.g. input validation, zero plain-text secrets, path containment]
+- **Backward Compatibility & Migrations:** [e.g. non-breaking public API, fallback behavior]
 
 ---
 
-## 3. Logic Flow & State Transitions
+## 3. Logic Flow & Edge Cases
 
 ```mermaid
 flowchart TD
-    Start([Nhận yêu cầu]) --> Validate{Validate Schema}
-    Validate -- Không hợp lệ --> ErrorHandler[Throw ValidationError]
-    Validate -- Hợp lệ --> ExecuteLogic[Thực thi logic nghiệp vụ]
-    ExecuteLogic --> SaveStorage[Ghi nhận vào Storage / State]
-    SaveStorage --> ReturnResult([Trả về kết quả chuẩn hóa])
+    Input([Input]) --> Validate{Valid?}
+    Validate -- No --> Err[Return structured error]
+    Validate -- Yes --> Core[Deep module logic]
+    Core --> Output([Return ActionResult])
 ```
 
----
-
-## 4. Edge Cases & Error Handling
-
-- [ ] **Empty / Null Input**: Xử lý đầu vào rỗng.
-- [ ] **Timeout / Network Failure**: Xử lý lỗi kết nối hoặc gián đoạn.
-- [ ] **Duplicate / Idempotency**: Xử lý trường hợp thao tác lặp lại.
+- [ ] **Empty / Invalid Input**: Reject explicitly with structured error.
+- [ ] **Failure / Boundary Limit**: Handle timeout, missing resource, or idempotency deterministically.
 
 ---
 
-## 5. Acceptance Criteria (Tiêu chí nghiệm thu)
+## 4. Acceptance Criteria
 
-- [ ] **AC-1**: Dữ liệu đầu vào bắt buộc được validate qua schema tường minh.
-- [ ] **AC-2**: Thực thi đúng luồng xử lý và trả về đúng hợp đồng đã cam kết.
-- [ ] **AC-3**: Xử lý đầy đủ các trường hợp biên tại mục 4.
-- [ ] **AC-4**: Không sử dụng `any`, tuân thủ 100% `constitution.md`.
-- [ ] **AC-5**: Có unit test bao phủ luồng chính và ít nhất 2 trường hợp lỗi biên.
+- [ ] **AC-1**: Exported signatures in code match Section 2.1 verbatim.
+- [ ] **AC-2**: Core flow handles valid inputs and returns the exact contracted output shape.
+- [ ] **AC-3**: All documented Edge Cases in Section 3 are covered explicitly.
+- [ ] **AC-4**: Boundary-first automated tests prove Red -> Green execution (exit 0) with zero fake assertions or over-mocking.
 
 ---
 
-## 6. Change Log
+## 5. Change Log
 
 | Version | Date | Author | Summary |
 | :--- | :--- | :--- | :--- |
