@@ -149,7 +149,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: TranHuuQuyet/nexus-kit@v2.6.1
+      - uses: TranHuuQuyet/nexus-kit@v2.6.2
         with:
           strict: 'true'
           comment-pr: 'true'

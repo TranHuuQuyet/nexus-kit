@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.6.2] - 2026-12-20
+
+### Changed
+- **Interface-First, Deep-Module & Verified-Execution SDD Skills (`SPEC-017`)**:
+  - Compacted `.specify/templates/spec-template.md` around `Clarified Decisions` and `Public Interface & Deep Module Map` while preserving full `createSpecDraft` and `--doctor` compatibility.
+  - Upgraded `sdd-planner` with codebase-first Adaptive Socratic Probing, Deep Module design (prohibiting shallow wrapper sprawl), and explicit `Target Path` guidance.
+  - Upgraded `sdd-coder` with strict Interface Fidelity and Boundary-First TDD (`Red -> Green`, real execution proof over heavy mocking).
+  - Upgraded `sdd-verifier` with Interface-to-Code Parity, Deep Module / Anti-Sprawl audit (exempting `types.*`, `constants.*`, `index.*`), and Real Execution Proof checks.
+  - Synchronized across `lib/templates.js`, `install.sh`, and `dist/agensi/nexus-kit/` (**94 passing tests**).
+- Rewrote English, Vietnamese, and npm READMEs plus `CONTRIBUTING.md` and `GUIDE.md` in a concise engineering tone.
+
+---
+
 ## [2.6.1] - 2026-12-18
 
 ### Changed

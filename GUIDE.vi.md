@@ -126,7 +126,7 @@ Nếu yêu cầu thay đổi sau khi đã `--approve`:
 
 - **Bảng trạng thái Spec:** `npx create-nexus-kit@latest board` (thêm `--json` khi dùng trong script).
 - **MCP Server:** Khai báo `"command": "npx", "args": ["create-nexus-kit@latest", "mcp"]` trong `.cursor/mcp.json` hoặc Claude Desktop để mở 7 tool đọc/kiểm tra/audit.
-- **CI Pull Request Gate:** Chạy `npx create-nexus-kit@latest guard --base origin/main --strict` hoặc dùng GitHub Action `TranHuuQuyet/nexus-kit@v2.6.1`.
+- **CI Pull Request Gate:** Chạy `npx create-nexus-kit@latest guard --base origin/main --strict` hoặc dùng GitHub Action `TranHuuQuyet/nexus-kit@v2.6.2`.
 - **Hotfix khẩn cấp (con người cho phép):** Thêm `[skip-spec]` vào nội dung commit.
 
 ---

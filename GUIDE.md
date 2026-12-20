@@ -126,7 +126,7 @@ If requirements change after `--approve`:
 
 - **Spec Status Board:** `npx create-nexus-kit@latest board` (add `--json` for scripts).
 - **MCP Server:** Configure `"command": "npx", "args": ["create-nexus-kit@latest", "mcp"]` in `.cursor/mcp.json` or Claude Desktop to expose 7 read/verify/audit tools.
-- **CI Pull Request Gate:** Run `npx create-nexus-kit@latest guard --base origin/main --strict` or use the composite GitHub Action `TranHuuQuyet/nexus-kit@v2.6.1`.
+- **CI Pull Request Gate:** Run `npx create-nexus-kit@latest guard --base origin/main --strict` or use the composite GitHub Action `TranHuuQuyet/nexus-kit@v2.6.2`.
 - **Emergency Human Hotfix:** Include `[skip-spec]` in the commit message when a human authorizes bypassing the spec gate.
 
 ---
